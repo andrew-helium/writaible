@@ -1,4 +1,3 @@
-import { getIdentity } from "../../../cursor/identity";
 import { geminiEndpoint, geminiModel, geminiRequest, geminiResponseText } from "@/lib/gemini";
 import { offlineTutor, type TutorContext, type TutorFeedback } from "@/lib/offline-tutor";
 import { allowRate } from "@/lib/rate-limit";
@@ -126,20 +125,7 @@ export async function POST(request: Request) {
     });
   }
 
-  const identity = await getIdentity(request);
-  if (!identity.verified) {
-    if (!allowRate("offline-unsigned", 80, 10 * 60 * 1000)) {
-      return json({ ok: false, error: "The tutor is busy. Wait a moment and try again. Your draft is unchanged.", retry: true }, 429);
-    }
-    return json({
-      ok: true,
-      source: "offline",
-      notice: "Built-in tutor. Gemini answers a signed-in session, and this one is not. This page stayed on this device.",
-      feedback: offlineTutor(ctx),
-    });
-  }
-
-  if (!allowRate(`gemini:${identity.sub}`, 12, 10 * 60 * 1000) || !allowRate("gemini-all", 40, 10 * 60 * 1000)) {
+  if (!allowRate("gemini:local", 12, 10 * 60 * 1000) || !allowRate("gemini-all", 40, 10 * 60 * 1000)) {
     return json({ ok: false, error: "The tutor is busy. Wait a moment and try again. Your draft is unchanged.", retry: true }, 429);
   }
 

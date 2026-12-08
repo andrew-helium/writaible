@@ -13,15 +13,13 @@ npm install
 npm run dev
 ```
 
-Open the address the dev server prints. `npm test` checks citations, the workflow, the on-device tutor, and the disclosure.
+Open the address the dev server prints. The project stays in that browser. `npm test` checks citations, the workflow, the on-device tutor, and the disclosure.
 
 ## The tutor
 
 With no key set, the tutor is built in. It quotes the open page and asks a next question. That page stays on this device, and the AI use log labels the note as an on-device prompt.
 
-When `GEMINI_API_KEY` is set, the server calls Google’s Gemini API (`gemini-2.5-flash`, or `GEMINI_MODEL` if you set one). The key stays on the server and is sent in the `x-goog-api-key` header. A failed or refused call leaves the draft as you left it, and you can try again.
-
-On the published app, Gemini runs for a signed-in viewer. Choose a private or team link if you want that path. A public link keeps the built-in tutor.
+To use Gemini later, copy `.env.example` to `.env.local`, set `GEMINI_API_KEY`, and restart the dev server. The key stays in that file. The server reads it and sends it to Google only as the `x-goog-api-key` header. Optional: `GEMINI_MODEL` (the default is `gemini-2.5-flash`). A failed or refused call leaves the draft as you left it, and you can try again.
 
 ## What is saved
 
