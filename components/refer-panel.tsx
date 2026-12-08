@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useProject } from "@/components/project-provider";
 import { joinedDraft } from "@/lib/project-data";
+import { plainText } from "@/lib/rich-text";
 
 export function ReferPanel({ currentToken }: { currentToken: string }) {
   const { project } = useProject();
@@ -19,9 +20,9 @@ export function ReferPanel({ currentToken }: { currentToken: string }) {
   const selected = options.some((option) => option.token === token) ? token : (options[0]?.token ?? "brainstorm");
 
   function textFor(value: string) {
-    if (value === "brainstorm") return project.brainstormDoc || "The brainstorm page is empty.";
+    if (value === "brainstorm") return plainText(project.brainstormDoc).trim() || "The brainstorm page is empty.";
     if (value === "research") {
-      const notes = project.researchNotes || "No research notes yet.";
+      const notes = plainText(project.researchNotes).trim() || "No research notes yet.";
       const shelf = project.sources
         .map((source) => `• ${source.authors || "Unknown author"} — ${source.title || "Untitled"}`)
         .join("\n");
@@ -34,7 +35,7 @@ export function ReferPanel({ currentToken }: { currentToken: string }) {
     if (value === "draft") return joinedDraft(project) || "The draft pages are empty.";
     if (value.startsWith("section:")) {
       const id = value.slice("section:".length);
-      return project.drafts[id] || "This section is empty.";
+      return plainText(project.drafts[id] ?? "").trim() || "This section is empty.";
     }
     if (value === "revise") return project.instructorFeedback || "No instructor feedback pasted yet.";
     return (

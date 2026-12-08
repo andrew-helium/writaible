@@ -1,5 +1,6 @@
-import type { StepKey } from "@/lib/types";
+import { DEFAULT_TUTOR_ALLOWANCE, type StepKey, type TutorAllowance, type TutorFunctionId } from "@/lib/types";
 import { exactPhrase } from "@/lib/text";
+import type { WriterNote } from "@/lib/writer-guidance";
 
 export interface TutorContext {
   step: StepKey;
@@ -8,6 +9,8 @@ export interface TutorContext {
   selection: string;
   assignmentPrompt: string;
   researchQuestion: string;
+  writingFor: string;
+  helpOn: string;
   claim: string;
   sourceNotes: string;
   sources: {
@@ -27,6 +30,10 @@ export interface TutorContext {
   sectionTitle: string;
   unmatchedCitations: string[];
   missingCitationNotes: string[];
+  allowed: TutorAllowance;
+  bypass: TutorFunctionId[];
+  rulingNote: string;
+  writerNotes: WriterNote[];
 }
 
 export interface TutorFeedback {
@@ -35,6 +42,9 @@ export interface TutorFeedback {
   feedback: string;
   why: string;
   nextAction: string;
+  ruling?: string;
+  rulingAccepted?: boolean;
+  rulingFunction?: TutorFunctionId | "";
 }
 
 const OTHER_TOPIC =
@@ -45,7 +55,12 @@ function quote(ctx: TutorContext) {
 }
 
 function interestFromQuestion(ctx: TutorContext) {
-  const source = ctx.researchQuestion.trim() || ctx.claim.trim() || ctx.assignmentPrompt.trim();
+  const source =
+    ctx.helpOn.trim() ||
+    ctx.writingFor.trim() ||
+    ctx.researchQuestion.trim() ||
+    ctx.claim.trim() ||
+    ctx.assignmentPrompt.trim();
   if (!source) return "the change you care about";
   const sentence = source.split(/(?<=[.?!])\s/)[0] ?? source;
   return sentence.length > 140 ? `${sentence.slice(0, 140).trimEnd()}…` : sentence;
@@ -54,12 +69,25 @@ function interestFromQuestion(ctx: TutorContext) {
 function brainstorm(ctx: TutorContext): TutorFeedback {
   const phrase = quote(ctx);
   if (!ctx.draft.trim()) {
+    const help = ctx.helpOn.trim();
+    const writingFor = ctx.writingFor.trim();
     const prompt = ctx.assignmentPrompt.trim();
+    if (help) {
+      const clipped = help.length > 220 ? `${help.slice(0, 220)}…` : help;
+      return {
+        label: "Start from the help you asked for",
+        quotedPhrase: "",
+        feedback: `You want help with this: “${clipped}” The page is still empty, so begin with what you already think, in your own words.`,
+        why: "The tutor can only work from a thought you have written down.",
+        nextAction: "Write one sentence that starts to answer the help you asked for.",
+      };
+    }
+    const noticed = writingFor || prompt;
     return {
       label: "What caught your attention",
       quotedPhrase: "",
-      feedback: prompt
-        ? `The page is empty, so start from the assignment rather than from a topic you think you should have. What caught your attention in this prompt: “${prompt.slice(0, 220)}${prompt.length > 220 ? "…" : ""}”`
+      feedback: noticed
+        ? `The page is empty, so start from what you are writing for rather than from a topic you think you should have. What caught your attention in this: “${noticed.slice(0, 220)}${noticed.length > 220 ? "…" : ""}”`
         : "The page is empty. What caught your attention in the assignment? Name one demand the prompt makes, even if you have not pasted the prompt in yet.",
       why: "A question you noticed is easier to test than a subject you only recognize.",
       nextAction: "Write one sentence that begins with “I noticed.”",
@@ -117,7 +145,9 @@ function research(ctx: TutorContext): TutorFeedback {
         ? "The notes mention a question, and the shelf is still empty. A missing source is not the same thing as a missing kind of evidence. What kind of study, document, or testimony would let you judge the change you care about?"
         : "The shelf is empty. Before you hunt for titles, decide what kind of evidence the question needs.",
       why: "Search terms that come from a kind of evidence are narrower than a topic word alone.",
-      nextAction: `Try one of these searches, then save the record you actually open: ${queries[0]}.`,
+      nextAction: ctx.allowed.idea
+        ? `Try one of these searches, then save the record you actually open: ${queries[0]}.`
+        : "Name the kind of evidence you need before you search. I will not hand you the direction.",
     };
   }
   const comparisonBase = ctx.sources.some((source) => source.abstract.trim())
@@ -129,7 +159,9 @@ function research(ctx: TutorContext): TutorFeedback {
       quotedPhrase: phrase,
       feedback: `Your sources discuss what people argued or described. I am comparing them from ${comparisonBase}, not from the full studies. What kind of study would let you judge whether ${interestFromQuestion(ctx)} changed?`,
       why: "A missing method is different from a missing viewpoint. You can add another historian and still be unable to judge the change.",
-      nextAction: `Search for something you can test, not another overview. One query to try: ${queries[0]}.`,
+      nextAction: ctx.allowed.idea
+        ? `Search for something you can test, not another overview. One query to try: ${queries[0]}.`
+        : "Name the kind of study that could test the change. I will not supply the search.",
     };
   }
   if (!perspective) {
@@ -138,7 +170,9 @@ function research(ctx: TutorContext): TutorFeedback {
       quotedPhrase: phrase,
       feedback: `The sources you saved, judged from ${comparisonBase}, stay at the level of argument about ${topic}. Whose account of the same event is not here?`,
       why: "Another study with the same kind of distance will repeat the view you already have.",
-      nextAction: `Try a search that names a person closer to the event: ${queries[2]}.`,
+      nextAction: ctx.allowed.idea
+        ? `Try a search that names a person closer to the event: ${queries[2]}.`
+        : "Name whose account is missing. I will not supply a new perspective.",
     };
   }
   const first = ctx.sources[0];
@@ -185,6 +219,16 @@ function outline(ctx: TutorContext): TutorFeedback {
     /criteri|method|evidence|measure|judge|evaluat|how|warrant/.test(title),
   );
   if (policyAt >= 0 && (criteriaAt < 0 || policyAt < criteriaAt)) {
+    if (!ctx.allowed.structural) {
+      return {
+        label: "The order stays with you",
+        quotedPhrase: quoted,
+        feedback:
+          "A recommendation is sitting ahead of the test for it. Structural help is off, so I will not propose a new order. Which part does the reader need before they can judge the recommendation?",
+        why: "The order decides when a reader is allowed to evaluate the claim.",
+        nextAction: "Write the order you want, then read only the section titles.",
+      };
+    }
     return {
       label: "Recommendation before a test",
       quotedPhrase: quoted,
@@ -202,6 +246,15 @@ function outline(ctx: TutorContext): TutorFeedback {
       feedback: "A claim with a single section has nowhere to go. What does the reader need to understand before they can judge the claim, and what would count as an answer?",
       why: "Those are different jobs. Putting them in one section usually hides the answer inside the background.",
       nextAction: "Add two sections with different jobs, even if the titles are still rough.",
+    };
+  }
+  if (!ctx.allowed.structural) {
+    return {
+      label: "The order stays with you",
+      quotedPhrase: quoted,
+      feedback: `The sections are ${titles.join(", ")}. Structural help is off, so I will not propose a sequence. Which section should the reader meet first?`,
+      why: "The order is a choice about when the reader is allowed to evaluate you.",
+      nextAction: "Write the order yourself, then read only the titles.",
     };
   }
   return {
@@ -228,6 +281,16 @@ function draft(ctx: TutorContext): TutorFeedback {
     };
   }
   if (wantsModel) {
+    if (!ctx.allowed.idea || !ctx.allowed.reasoning) {
+      return {
+        label: "The move stays yours",
+        quotedPhrase: phrase,
+        feedback:
+          "I will not generate the example, the warrant, or the logic. After your evidence, what does that finding change about the claim?",
+        why: "That bridge is the reasoning. It has to come from you while this function is off.",
+        nextAction: "Write one sentence, in your own words, that answers “so what for my claim?”",
+      };
+    }
     return {
       label: "A move, not your paragraph",
       quotedPhrase: phrase,
@@ -268,12 +331,17 @@ function revise(ctx: TutorContext): TutorFeedback {
       .map((sentence) => sentence.trim())
       .find((sentence) => sentence.split(/\s+/).length > 32 && ctx.draft.includes(sentence));
     const quoted = longSentence ? longSentence.slice(0, 160) : phrase;
+    const localExample = ctx.allowed.surface
+      ? " A limited example, on another topic: “Gardeners talked more.” Then, as its own sentence, “Those talks changed the vote.”"
+      : " Surface help is off, so I will not offer a rewording.";
     return {
       label: "One sentence, one job",
       quotedPhrase: quoted && ctx.draft.includes(quoted) ? quoted : phrase,
       feedback: quoted
-        ? `In the sentence-level pass, this line asks the reader to hold several jobs at once. The issue is load, not vocabulary. A limited example, on another topic: “Gardeners talked more.” Then, as its own sentence, “Those talks changed the vote.” You can split or tighten your sentence. I will not rewrite it.`
-        : "Read one sentence aloud and ask what single job it has. If you need a model, split a sentence about a community garden vote into two sentences with one job each, then do the same move here.",
+        ? `In the sentence-level pass, this line asks the reader to hold several jobs at once. The issue is load, not vocabulary.${localExample} You can split or tighten your sentence. I will not rewrite it.`
+        : ctx.allowed.surface
+          ? "Read one sentence aloud and ask what single job it has. If you need a model, split a sentence about a community garden vote into two sentences with one job each, then do the same move here."
+          : "Read one sentence aloud and ask what single job it has. Surface help is off, so the rewording stays with you.",
       why: "A reader who is still parsing the sentence cannot yet judge the argument.",
       nextAction: "Change one sentence only. Leave a note in the log about what you changed.",
     };
@@ -342,11 +410,32 @@ function format(ctx: TutorContext): TutorFeedback {
   };
 }
 
+function remember(ctx: TutorContext, feedback: TutorFeedback): TutorFeedback {
+  const latest = ctx.writerNotes.find((note) => note.text.trim());
+  if (!latest) return feedback;
+  const bit = latest.text.length > 180 ? `${latest.text.slice(0, 180).trimEnd()}…` : latest.text;
+  const lead =
+    latest.disposition === "unused"
+      ? `You set the last suggestion aside (${bit}). This note stays off that move.`
+      : `Taking your last note into account: “${bit}”`;
+  return { ...feedback, feedback: `${lead} ${feedback.feedback}` };
+}
+
 export function offlineTutor(ctx: TutorContext): TutorFeedback {
-  if (ctx.step === "brainstorm") return brainstorm(ctx);
-  if (ctx.step === "research") return research(ctx);
-  if (ctx.step === "outline") return outline(ctx);
-  if (ctx.step === "draft") return draft(ctx);
-  if (ctx.step === "revise") return revise(ctx);
-  return format(ctx);
+  const allowed = ctx.allowed ?? DEFAULT_TUTOR_ALLOWANCE;
+  const notes = ctx.writerNotes ?? [];
+  const ready = { ...ctx, allowed, writerNotes: notes };
+  const feedback =
+    ready.step === "brainstorm"
+      ? brainstorm(ready)
+      : ready.step === "research"
+        ? research(ready)
+        : ready.step === "outline"
+          ? outline(ready)
+          : ready.step === "draft"
+            ? draft(ready)
+            : ready.step === "revise"
+              ? revise(ready)
+              : format(ready);
+  return remember(ready, feedback);
 }

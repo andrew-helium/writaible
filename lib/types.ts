@@ -9,6 +9,18 @@ export const STEPS = [
 
 export type StepKey = (typeof STEPS)[number];
 
+export interface WorkflowCard {
+  id: string;
+  step: StepKey;
+  note: string;
+}
+
+export interface WorkflowLoop {
+  startId: string;
+  endId: string;
+  times: number | null;
+}
+
 export type CitationStyle = "MLA" | "APA" | "Chicago";
 
 export type SourceOrigin = "manual" | "pdf" | "zotero";
@@ -81,6 +93,10 @@ export interface LogEntry {
   why: string;
   nextAction: string;
   label: string;
+  ruling: string;
+  rulingAccepted: boolean;
+  rulingFunction: TutorFunctionId | "";
+  rulingVerdict: "true" | "false" | null;
   disposition: Disposition | null;
   changeNote: string;
   beforeText: string;
@@ -109,14 +125,59 @@ export interface RevisionSnapshot {
   capturedAt: string;
 }
 
+export const TUTOR_FUNCTIONS = [
+  {
+    id: "surface",
+    label: "Surface",
+    description: "Grammar, vocabulary, and local expression",
+  },
+  {
+    id: "structural",
+    label: "Structural",
+    description: "Outlines, sequencing, and global organization",
+  },
+  {
+    id: "idea",
+    label: "Idea",
+    description: "Claims, examples, perspectives, and content directions",
+  },
+  {
+    id: "reasoning",
+    label: "Reasoning",
+    description: "Warrants, counterarguments, evidence interpretation, and argumentative logic",
+  },
+] as const;
+
+export type TutorFunctionId = (typeof TUTOR_FUNCTIONS)[number]["id"];
+
+export type TutorAllowance = Record<TutorFunctionId, boolean>;
+
+export const DEFAULT_TUTOR_ALLOWANCE: TutorAllowance = {
+  surface: true,
+  structural: false,
+  idea: false,
+  reasoning: false,
+};
+
+export const OFFLOADING_WARNING = "Be careful of offloading vital parts of the writing process to AI!";
+
 export interface Project {
   version: 1;
+  id: string;
   title: string;
+  writingFor: string;
+  helpOn: string;
+  tutorAllowance: TutorAllowance;
+  tutorBypass: TutorFunctionId[];
   assignmentPrompt: string;
   researchQuestion: string;
   style: CitationStyle;
   wordGoal: number;
   customOrder: string[] | null;
+  workflow: WorkflowCard[] | null;
+  workflowLoop: WorkflowLoop | null;
+  loopPass: number;
+  loopOpen: boolean;
   brainstormDoc: string;
   mindNodes: MindNode[];
   researchNotes: string;
@@ -144,34 +205,49 @@ export const STEP_META: Record<StepKey, StepMeta> = {
   brainstorm: {
     label: "Brainstorm",
     index: "01",
-    blurb: "Press on the ideas you already have, and decide which one to keep.",
+    blurb:
+      "Before drafting, come up with as many ideas as you can, without sorting good from bad yet. A list, a diagram, or writing whatever comes to mind all count.",
   },
   research: {
     label: "Research",
     index: "02",
-    blurb: "Notes on one side, the sources you actually have on the other.",
+    blurb:
+      "Writers choose a topic and gather what an assignment requires before the paper has a shape. This step holds the sources and notes that work depends on.",
   },
   outline: {
     label: "Outlining",
     index: "03",
-    blurb: "A working question, then sections a reader can tell apart.",
+    blurb:
+      "Plan the structure that will carry your ideas and meet the assignment. Many writers start with an introduction, a body, and a conclusion, then fill that skeleton in.",
   },
   draft: {
     label: "Rough draft",
     index: "04",
-    blurb: "Each outline section keeps its own page.",
+    blurb:
+      "A rough draft is still in progress. It should show a clear direction and include the major parts of the paper, and it does not need to be perfect.",
   },
   revise: {
     label: "Revise and edit",
     index: "05",
-    blurb: "Look at the argument first. Then the sentences. Edits return to the draft.",
+    blurb:
+      "Revision looks at your topic, your ideas, your audience, and how the writing is organized. Editing then takes care of grammar, awkward phrases, and other small errors.",
   },
   format: {
     label: "Formatting",
     index: "06",
-    blurb: "Style, in-text citations, and the reference details still missing.",
+    blurb:
+      "Polishing means checking grammar, spelling, punctuation, and sentences that do not yet make sense. Here that last pass also includes citation style and any reference details still missing.",
   },
 };
+
+export const WRITING_PROCESS_SOURCE = {
+  authors: "Purdue Online Writing Lab",
+  title: "Stages of the Writing Process",
+  site: "Purdue OWL",
+  institution: "Purdue University",
+  url: "https://owl.purdue.edu/owl/multilingual/multilingual_students/key_concepts_for_writing_in_north_american_colleges/stages_of_the_writing_process.html",
+  accessed: "8 Dec. 2026",
+} as const;
 
 export const HELP_CHIPS: Record<StepKey, { id: string; label: string; request: string }[]> = {
   brainstorm: [

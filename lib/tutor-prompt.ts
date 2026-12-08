@@ -1,5 +1,6 @@
 import type { TutorContext, TutorFeedback } from "@/lib/offline-tutor";
 import { clip } from "@/lib/text";
+import { allowanceInstructions } from "@/lib/tutor-allowance";
 
 const GUIDELINES: Record<TutorContext["step"], string> = {
   brainstorm: `Brainstorm. Ask questions, critique assumptions, offer perspectives, and surface tradeoffs grounded in what the writer has already entered. Help them compare or narrow their own ideas. If the workspace is empty, ask what caught their attention in the assignment. Do not hand them a thesis.`,
@@ -27,17 +28,23 @@ export function tutorMessages(ctx: TutorContext) {
 
   const system = [
     "You are the WritAIble tutor for a high school senior or first-year college student.",
-    "You help the writer make their own decisions. You do not write, rewrite, or continue their paper.",
+    "You help the writer make their own decisions.",
+    allowanceInstructions(ctx.allowed),
+    "Use every note the writer has given about this project. A newer note updates an older one. Follow what they decided, what they changed, and what they set aside. Do not repeat a suggestion they marked unused.",
     "Quote a short exact phrase from the working document, copied character for character, in quotedPhrase. If the working document is empty, quotedPhrase must be an empty string.",
     "Ground every comment in the materials below. If you are inferring, say so.",
+    "Tailor every question to what the writer is writing for and what they want help on. Stay on that assignment and that kind of help.",
     "Do not invent sources, page numbers, dates, or citations.",
     "Return JSON only, with keys label, quotedPhrase, feedback, why, nextAction.",
     "label is two to five words.",
     "feedback is the question or critique, two to five sentences.",
-    "why explains the effect on a reader, one to three sentences.",
+    "why explains the effect on a reader, one to three sentences. Do not contradict the ruling. The ruling is what tells the writer whether this tutoring is given and which functions allow it.",
+    ctx.rulingNote ? `The ruling already shown to the writer is: ${ctx.rulingNote}` : "",
     "nextAction is one manageable thing the writer can do next, one sentence.",
     GUIDELINES[ctx.step],
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const user = [
     `Writing step: ${ctx.step}`,
@@ -47,6 +54,8 @@ export function tutorMessages(ctx: TutorContext) {
     ctx.selection.trim()
       ? `The writer selected this exact passage: ${clip(ctx.selection, 500)}`
       : "The writer did not select a passage.",
+    `What this writing is for: ${clip(ctx.writingFor, 400) || "Not provided."}`,
+    `What the writer wants help on: ${clip(ctx.helpOn, 400) || "Not provided."}`,
     `Assignment prompt: ${clip(ctx.assignmentPrompt, 2500) || "Not provided."}`,
     `Research question: ${clip(ctx.researchQuestion, 800) || "Not provided."}`,
     `Working claim: ${clip(ctx.claim, 800) || "Not provided."}`,
@@ -54,6 +63,11 @@ export function tutorMessages(ctx: TutorContext) {
     `Revision pass: ${ctx.revisionPass}`,
     `Revision priority: ${ctx.revisionPriority || "Not set."}`,
     `Instructor feedback: ${clip(ctx.instructorFeedback, 1500) || "Not provided."}`,
+    ctx.writerNotes.length
+      ? `What the writer has since said about this writing, newest first:\n${ctx.writerNotes
+          .map((note, index) => `${index + 1}. ${note.disposition ? `(${note.disposition}) ` : ""}${clip(note.text, 400)}`)
+          .join("\n")}`
+      : "Later notes from the writer: none yet.",
     `Outline sections: ${ctx.outline.length ? ctx.outline.join(" | ") : "None yet."}`,
     `Research notes: ${clip(ctx.sourceNotes, 4000) || "None."}`,
     sources ? `Saved sources:\n${sources}` : "Saved sources: none.",

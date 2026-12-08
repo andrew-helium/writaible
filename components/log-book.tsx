@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { TopBar } from "@/components/top-bar";
 import { useProject } from "@/components/project-provider";
 import { Button } from "@/components/ui/button";
@@ -8,15 +10,16 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { buildDisclosure } from "@/lib/disclosure";
 import { joinedDraft } from "@/lib/project-data";
+import { plainText } from "@/lib/rich-text";
 import { STEP_META, STEPS, tutorSourceLabel, type Disposition, type LogEntry, type StepKey } from "@/lib/types";
 import { createId, formatWhen } from "@/lib/text";
 
 function textNow(entry: LogEntry, project: ReturnType<typeof useProject>["project"]) {
   if (entry.sectionId && entry.sectionId !== "whole" && typeof project.drafts[entry.sectionId] === "string") {
-    return project.drafts[entry.sectionId];
+    return plainText(project.drafts[entry.sectionId]);
   }
-  if (entry.step === "brainstorm") return project.brainstormDoc;
-  if (entry.step === "research") return project.researchNotes;
+  if (entry.step === "brainstorm") return plainText(project.brainstormDoc);
+  if (entry.step === "research") return plainText(project.researchNotes);
   if (entry.step === "outline") return project.claim;
   return joinedDraft(project);
 }
@@ -60,11 +63,18 @@ export function LogBook() {
 
   return (
     <>
-      <TopBar trail="AI use log" />
+      <TopBar />
       <main id="main" className="mx-auto grid max-w-6xl gap-6 px-4 py-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(18rem,0.8fr)] sm:px-6">
         <div>
-          <p className="kicker">Student view</p>
-          <h1 className="serif mt-2 text-4xl tracking-tight">AI use log</h1>
+          <div className="flex items-start gap-2">
+            <Link href="/" aria-label="Project home" className="mt-1 grid size-10 shrink-0 place-items-center rounded-full border border-border">
+              <ArrowLeft aria-hidden="true" />
+            </Link>
+            <div>
+              <p className="kicker">Student view</p>
+              <h1 className="serif mt-1 text-4xl tracking-tight">AI use log</h1>
+            </div>
+          </div>
           <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground">
             Successful tutor notes are saved here with the step, the time, what you asked or had on the page, and the response. After you revise, mark what you did with it. The detailed log stays on this page.
           </p>
@@ -204,6 +214,10 @@ export function LogBook() {
                   why: "",
                   nextAction: "",
                   label: "Self-reported",
+                  ruling: "",
+                  rulingAccepted: false,
+                  rulingFunction: "",
+                  rulingVerdict: null,
                   disposition: null,
                   changeNote: changed.trim(),
                   beforeText: "",

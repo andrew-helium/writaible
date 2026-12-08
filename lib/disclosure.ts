@@ -1,3 +1,4 @@
+import { projectLabel } from "@/lib/project-data";
 import type { LogEntry, Project } from "@/lib/types";
 import { STEP_META } from "@/lib/types";
 import { formatWhen } from "@/lib/text";
@@ -10,7 +11,7 @@ function toolLabel(entry: LogEntry) {
 }
 
 export function buildDisclosure(project: Project, entries: LogEntry[]) {
-  const title = project.title.trim() || "Untitled project";
+  const title = projectLabel(project);
   const chosen = entries.filter((entry) => entry.included);
   const lines = [
     `AI use disclosure — ${title}`,
@@ -42,6 +43,9 @@ export function buildDisclosure(project: Project, entries: LogEntry[]) {
     }
     if (entry.includeResponse && entry.response.trim()) {
       lines.push(`   Tutor response: ${entry.response.trim()}`);
+      if (entry.ruling?.trim()) lines.push(`   Why this tutoring: ${entry.ruling.trim()}`);
+      if (entry.rulingVerdict === "true") lines.push("   I said this reason was true.");
+      if (entry.rulingVerdict === "false") lines.push("   I said this reason was not true, and the restriction was lifted.");
       if (entry.nextAction.trim()) lines.push(`   Next action offered: ${entry.nextAction.trim()}`);
     }
     if (entry.includeNote) {

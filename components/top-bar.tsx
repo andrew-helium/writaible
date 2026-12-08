@@ -1,77 +1,35 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { ProjectLibrary } from "@/components/project-library";
 import { useProject } from "@/components/project-provider";
-import { buttonVariants } from "@/components/ui/button";
-import { projectWordCount } from "@/lib/project-data";
+import { SettingsSheet } from "@/components/settings-sheet";
+import { Button } from "@/components/ui/button";
+import { projectLabel } from "@/lib/project-data";
 
 export function TopBar({
-  trail,
   actions,
 }: {
-  trail?: string;
   actions?: React.ReactNode;
 }) {
   const { project, saveError } = useProject();
-  const words = projectWordCount(project);
-  const goal = project.wordGoal || 500;
-  const [lofi, setLofi] = useState(false);
-  const audio = useRef<{ stop: () => void } | null>(null);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
-    const title = project.title.trim();
-    document.title = title ? `${title} · WritAIble` : "WritAIble";
-  }, [project.title]);
+    const title = projectLabel(project);
+    document.title = title === "Untitled project" ? "WritAIble" : `${title} · WritAIble`;
+  }, [project]);
 
   useEffect(() => {
-    return () => audio.current?.stop();
+    const open = () => {
+      setSettingsOpen(false);
+      setProjectsOpen(true);
+    };
+    window.addEventListener("writable-open-projects", open);
+    return () => window.removeEventListener("writable-open-projects", open);
   }, []);
-
-  function toggleLofi() {
-    const next = !lofi;
-    setLofi(next);
-    document.documentElement.classList.toggle("is-lofi", next);
-    audio.current?.stop();
-    audio.current = null;
-    if (!next) return;
-    try {
-      const ctx = new AudioContext();
-      const length = ctx.sampleRate * 2;
-      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      let last = 0;
-      for (let i = 0; i < length; i += 1) {
-        const white = Math.random() * 2 - 1;
-        last = (last + 0.02 * white) / 1.02;
-        data[i] = last * 3.2;
-      }
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
-      const filter = ctx.createBiquadFilter();
-      filter.type = "lowpass";
-      filter.frequency.value = 420;
-      const gain = ctx.createGain();
-      gain.gain.value = 0.03;
-      source.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      source.start();
-      audio.current = {
-        stop() {
-          try {
-            source.stop();
-          } catch {
-            /* already stopped */
-          }
-          void ctx.close();
-        },
-      };
-    } catch {
-      audio.current = null;
-    }
-  }
 
   return (
     <header className="sticky top-0 z-30 border-b border-border/80 bg-background/80 backdrop-blur-md">
@@ -83,40 +41,38 @@ export function TopBar({
               <path d="M8 3.2v9.3" stroke="currentColor" strokeWidth="1.2" />
             </svg>
           </span>
-          <span className="min-w-0">
-            <span className="serif block text-lg leading-none tracking-tight">WritAIble</span>
-            {trail ? <span className="kicker mt-1 block truncate">{trail}</span> : null}
-          </span>
+          <span className="serif text-lg leading-none tracking-tight">WritAIble</span>
         </Link>
         <div className="ml-auto flex items-center gap-2">
-          <div className="topbar-extra hidden min-w-28 sm:block">
-            <p className="kicker mb-1 text-right">
-              {words} / {goal}
-            </p>
-            <div className="h-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-              <div
-                className="h-full rounded-full bg-primary"
-                style={{ width: `${Math.min(100, Math.round((words / goal) * 100))}%` }}
-              />
-            </div>
-            <span className="sr-only">
-              {words} of {goal} words across this project
-            </span>
-          </div>
-          <button
+          <Button
             type="button"
-            className={buttonVariants({ variant: lofi ? "default" : "outline", size: "sm" })}
-            aria-pressed={lofi}
-            onClick={toggleLofi}
+            variant="outline"
+            size="sm"
+            aria-expanded={projectsOpen}
+            onClick={() => {
+              setSettingsOpen(false);
+              setProjectsOpen(true);
+            }}
           >
-            Lofi
-          </button>
-          <Link href="/log" className={buttonVariants({ variant: "outline", size: "sm" })}>
-            AI use log
-          </Link>
+            Projects
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-expanded={settingsOpen}
+            onClick={() => {
+              setProjectsOpen(false);
+              setSettingsOpen(true);
+            }}
+          >
+            Settings
+          </Button>
           {actions}
         </div>
       </div>
+      <ProjectLibrary open={projectsOpen} onOpenChange={setProjectsOpen} />
+      <SettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} />
       {saveError ? (
         <p className="mx-auto max-w-6xl px-4 pb-2 text-sm text-destructive sm:px-6" role="status">
           {saveError}

@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
+import { ArrowLeft } from "lucide-react";
 import { FormatShelf } from "@/components/format-shelf";
 import { MindMap } from "@/components/mind-map";
 import { OutlineBoard } from "@/components/outline-board";
@@ -11,12 +13,13 @@ import { ReferPanel } from "@/components/refer-panel";
 import { SourceShelf } from "@/components/source-shelf";
 import { TopBar } from "@/components/top-bar";
 import { TutorPanel } from "@/components/tutor-panel";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { joinedDraft } from "@/lib/project-data";
 import { STEP_META, type StepKey } from "@/lib/types";
-import { countWords } from "@/lib/text";
+import { appendParagraph, plainText } from "@/lib/rich-text";
+import { cn } from "cn";
 
 export type Desk =
   | { kind: "brainstorm" }
@@ -31,6 +34,73 @@ type PanelMode = "tutor" | "refer" | "both";
 type SheetName = "tutor" | "refer" | "shelf" | null;
 
 function subscribeWide(callback: () => void) {
+const STEP_HREFS: Record<StepKey, string> = {
+  brainstorm: "/workspace/brainstorm",
+  research: "/workspace/research",
+  outline: "/workspace/outline",
+  draft: "/workspace/draft",
+  revise: "/workspace/revise",
+  format: "/workspace/format",
+};
+
+function LoopCue({ step }: { step: StepKey }) {
+  const router = useRouter();
+  const { project, update } = useProject();
+  const cards = workflowCards(project.workflow);
+  const loop = cleanLoop(cards, project.workflowLoop);
+  const bounds = loopBounds(cards, loop);
+  if (!loop || !bounds || !project.loopOpen) return null;
+  const inside = cards.slice(bounds.start, bounds.end + 1).some((card) => card.step === step);
+  if (!inside) return null;
+  const start = cards[bounds.start];
+  const end = cards[bounds.end];
+  const atEnd = end.step === step;
+  const finished = loop.times !== null && project.loopPass >= loop.times;
+  return (
+    <div className="mt-3 max-w-xl rounded-xl border border-border p-3 text-sm leading-6">
+      <p>
+        Loop from {STEP_META[start.step].label} to {STEP_META[end.step].label}.{" "}
+        {loop.times === null
+          ? "It repeats until you stop."
+          : `Set for ${loop.times} ${loop.times === 1 ? "repeat" : "repeats"}. Completed ${Math.min(project.loopPass, loop.times)}.`}
+      </p>
+      {atEnd ? (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {finished ? (
+            <Link href="/" className="text-sm underline underline-offset-4">
+              The repeats are done. Back to the project.
+            </Link>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                update((current) => ({ ...current, loopPass: current.loopPass + 1 }));
+                router.push(STEP_HREFS[start.step]);
+              }}
+            >
+              Repeat from {STEP_META[start.step].label}
+            </Button>
+          )}
+          {loop.times === null ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                update((current) => ({ ...current, loopOpen: false }));
+                router.push("/");
+              }}
+            >
+              Stop
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
   const media = window.matchMedia("(min-width: 1100px)");
   media.addEventListener("change", callback);
   return () => media.removeEventListener("change", callback);
@@ -73,14 +143,14 @@ export function Workspace({ desk }: { desk: Desk }) {
     if (desk.kind === "brainstorm") {
       const map = project.mindNodes.map((node) => node.text.trim()).filter(Boolean).join("\n");
       return [project.brainstormDoc, map ? `Mind map:\n${map}` : ""].filter(Boolean).join("\n\n");
+      return [plainText(project.brainstormDoc), map ? `Mind map:\n${map}` : ""].filter(Boolean).join("\n\n");
     }
-    if (desk.kind === "research") return project.researchNotes;
-    if (desk.kind === "outline") {
+    if (desk.kind === "research") return plainText(project.researchNotes);
       return [project.claim, ...project.sections.map((item) => item.title)].filter((item) => item.trim()).join("\n");
     }
     if (desk.kind === "section") return project.drafts[desk.sectionId] ?? "";
-    if (activeSectionId && activeSectionId !== "whole") return project.drafts[activeSectionId] ?? "";
-    return joinedDraft(project);
+    if (desk.kind === "section") return plainText(project.drafts[desk.sectionId] ?? "");
+    if (activeSectionId && activeSectionId !== "whole") return plainText(project.drafts[activeSectionId] ?? "");
   }
 
   const draft = draftText();
@@ -118,7 +188,7 @@ export function Workspace({ desk }: { desk: Desk }) {
             update((current) => ({
               ...current,
               brainstormDoc: current.brainstormDoc.trim() ? `${current.brainstormDoc.trim()}\n\n${text}` : text,
-            }))
+              brainstormDoc: appendParagraph(current.brainstormDoc, text),
           }
         />
       );
@@ -208,6 +278,20 @@ export function Workspace({ desk }: { desk: Desk }) {
   const onQuoted = (phrase: string) => setQuoteState({ key: quoteKey, phrase });
 
   const tutor = (
+  const cards = workflowCards(project.workflow);
+  const here = cards.findIndex((card) => card.step === step);
+  let nextStep: StepKey | null = null;
+  if (here >= 0) {
+    for (let index = here + 1; index < cards.length; index += 1) {
+      if (cards[index].step !== step) {
+        nextStep = cards[index].step;
+        break;
+      }
+    }
+  }
+  const nextHref = nextStep ? STEP_HREFS[nextStep] : "/";
+  const nextLabel = nextStep ? `Next: ${STEP_META[nextStep].label}` : "Project home";
+
     <TutorPanel
       step={step}
       sectionId={snapshotKey}
@@ -223,18 +307,24 @@ export function Workspace({ desk }: { desk: Desk }) {
   return (
     <>
       <TopBar trail={heading} />
+      <TopBar />
       <main id="main" className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <p className="kicker">
-              {desk.kind === "section" ? "Rough draft" : STEP_META[step].index} · {countWords(draft)} words on this view
-            </p>
-            <h1 className="serif mt-1 text-4xl tracking-tight">{heading}</h1>
-            {desk.kind === "format" ? <p className="mt-1 text-sm">Style: {project.style}</p> : null}
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
+          <div className="flex min-w-0 items-start gap-2">
+            <Link href="/" aria-label="Project home" className="mt-1.5 grid size-10 shrink-0 place-items-center rounded-full border border-border">
+              <ArrowLeft aria-hidden="true" />
+            </Link>
+            <div className="min-w-0">
+              <h1 className="serif text-4xl tracking-tight">{heading}</h1>
+              <LoopCue step={step} />
+              {desk.kind === "format" ? <p className="mt-1 text-sm">Style: {project.style}</p> : null}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {desk.kind === "brainstorm" ? (
-              <>
+          <Link href={nextHref} className={cn(buttonVariants({ size: "lg" }), "h-12 px-6 text-base")}>
+            {nextLabel}
+          </Link>
+        </div>
+        <div className="mb-4 flex flex-wrap gap-2">
                 <Button type="button" size="sm" variant={brainstormView === "document" ? "default" : "outline"} aria-pressed={brainstormView === "document"} onClick={() => setBrainstormView("document")}>
                   Document
                 </Button>
@@ -275,7 +365,6 @@ export function Workspace({ desk }: { desk: Desk }) {
           </div>
         </div>
 
-        {desk.kind === "revise" ? (
           <div className="mb-4 grid gap-3 rounded-2xl border border-border bg-card/70 p-4">
             <div className="flex flex-wrap gap-2" role="group" aria-label="Revision pass">
               <Button type="button" size="sm" variant={project.revisionPass === "argument" ? "default" : "outline"} aria-pressed={project.revisionPass === "argument"} onClick={() => update((current) => ({ ...current, revisionPass: "argument" }))}>

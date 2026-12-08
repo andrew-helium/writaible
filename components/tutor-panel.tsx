@@ -6,8 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { findCitations, matchingSource, missingFields } from "@/lib/citations";
 import type { TutorFeedback } from "@/lib/offline-tutor";
-import { HELP_CHIPS, type Disposition, type LogEntry, type StepKey } from "@/lib/types";
+import { HELP_CHIPS, type Disposition, type LogEntry, type StepKey, type TutorFunctionId } from "@/lib/types";
+import { plainText } from "@/lib/rich-text";
 import { createId, excerpt } from "@/lib/text";
+import { showOffloadingWarning } from "@/lib/tutor-allowance";
+import { writerNotesFrom } from "@/lib/writer-guidance";
 
 type TutorOk = {
   ok: true;
@@ -24,6 +27,9 @@ function feedbackFrom(entry: LogEntry | undefined): TutorFeedback | null {
     feedback: entry.response,
     why: entry.why,
     nextAction: entry.nextAction,
+    ruling: entry.ruling,
+    rulingAccepted: entry.rulingAccepted,
+    rulingFunction: entry.rulingFunction,
   };
 }
 
@@ -66,7 +72,7 @@ export function TutorPanel({
     setHelpKind("");
   }
 
-  async function ask() {
+  async function ask(lift: TutorFunctionId | "" = "") {
     setPending(true);
     setError("");
     const citations = findCitations(draft);
@@ -87,8 +93,10 @@ export function TutorPanel({
       selection,
       assignmentPrompt: project.assignmentPrompt,
       researchQuestion: project.researchQuestion,
+      writingFor: project.writingFor,
+      helpOn: project.helpOn,
       claim: project.claim,
-      sourceNotes: project.researchNotes,
+      sourceNotes: plainText(project.researchNotes),
       sources: project.sources.map((source) => ({
         title: source.title,
         authors: source.authors,
@@ -106,6 +114,9 @@ export function TutorPanel({
       sectionTitle,
       unmatchedCitations: unmatched,
       missingCitationNotes: missingNotes,
+      allowed: project.tutorAllowance,
+      bypass: lift && !(project.tutorBypass ?? []).includes(lift) ? [...(project.tutorBypass ?? []), lift] : (project.tutorBypass ?? []),
+      writerNotes: writerNotesFrom(project.log),
     };
     try {
       const response = await fetch("/api/tutor", {
@@ -134,6 +145,10 @@ export function TutorPanel({
         why: body.feedback.why,
         nextAction: body.feedback.nextAction,
         label: body.feedback.label,
+        ruling: body.feedback.ruling ?? "",
+        rulingAccepted: body.feedback.rulingAccepted === true,
+        rulingFunction: body.feedback.rulingFunction ?? "",
+        rulingVerdict: null,
         disposition: null,
         changeNote: "",
         beforeText: draft,
@@ -166,6 +181,20 @@ export function TutorPanel({
     }
   }
 
+  function judge(verdict: "true" | "false") {
+    if (!activeId || !feedback?.rulingFunction) return;
+    const lift = verdict === "false" ? feedback.rulingFunction : "";
+    update((current) => ({
+      ...current,
+      tutorBypass:
+        lift && !(current.tutorBypass ?? []).includes(lift)
+          ? [...(current.tutorBypass ?? []), lift]
+          : (current.tutorBypass ?? []),
+      log: current.log.map((entry) => (entry.id === activeId ? { ...entry, rulingVerdict: verdict } : entry)),
+    }));
+    if (lift) void ask(lift);
+  }
+
   function mark(disposition: Disposition) {
     if (!activeId) return;
     update((current) => ({
@@ -184,7 +213,9 @@ export function TutorPanel({
         Tutor
       </h2>
       <p className="mt-1 text-xs leading-6 text-muted-foreground">
-        Asks a question about your page. It does not replace your writing.
+        {showOffloadingWarning(project.tutorAllowance)
+          ? "Settings decides which kinds of help it may generate."
+          : "It can look at wording. Claims, structure, and reasoning stay with you."}
         {selection.trim() ? ` Selected: “${excerpt(selection, 80)}”` : " Select a sentence if you want it to start there."}
       </p>
       <div className="mt-3 flex flex-wrap gap-1.5">
@@ -230,9 +261,41 @@ export function TutorPanel({
         <article className="feedback-card mt-3" aria-live="polite">
           <p className="kicker">{feedback.label}</p>
           {feedback.quotedPhrase ? <p className="mt-2 text-xs text-muted-foreground">Looking at “{feedback.quotedPhrase}”</p> : null}
-          <p className="mt-2 text-sm leading-6">{feedback.feedback}</p>
+          {feedback.feedback !== feedback.ruling ? <p className="mt-2 text-sm leading-6">{feedback.feedback}</p> : null}
           {feedback.nextAction ? <p className="mt-2 text-sm leading-6">Next: {feedback.nextAction}</p> : null}
-          {feedback.why ? (
+          {feedback.ruling ? (
+            <div className="mt-3 rounded-xl border border-border bg-background/60 p-3">
+              <p className="kicker">Why this answer</p>
+              <p className="mt-2 text-sm leading-6">{feedback.ruling}</p>
+              <p className="mt-3 text-xs font-medium">Is this reason true?</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={active?.rulingVerdict === "true" ? "default" : "outline"}
+                  aria-pressed={active?.rulingVerdict === "true"}
+                  disabled={pending}
+                  onClick={() => judge("true")}
+                >
+                  True
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={active?.rulingVerdict === "false" ? "default" : "outline"}
+                  aria-pressed={active?.rulingVerdict === "false"}
+                  disabled={pending}
+                  onClick={() => judge("false")}
+                >
+                  Not true
+                </Button>
+              </div>
+              <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                Not true lifts that restriction, and the tutor answers again.
+              </p>
+            </div>
+          ) : null}
+          {feedback.why && feedback.why !== feedback.ruling ? (
             <details className="why-block mt-3">
               <summary className="cursor-pointer text-sm font-medium">Why?</summary>
               <p className="mt-2 text-sm leading-6">{feedback.why}</p>

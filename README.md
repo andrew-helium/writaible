@@ -4,7 +4,7 @@ WritAIble is a writing desk for high school seniors and first-year college stude
 
 Each step keeps its own page. You can open another page beside it, and ask a tutor that quotes your writing and asks you to decide what to do next. The tutor does not replace the draft.
 
-One project is saved in this browser. It is not stored on a server.
+Projects are saved in this browser. They are not stored on a server.
 
 ## Run it locally
 
@@ -13,7 +13,7 @@ npm install
 npm run dev
 ```
 
-Open the address the dev server prints. The project stays in that browser. `npm test` checks citations, the workflow, the on-device tutor, and the disclosure.
+Open the address the dev server prints. Projects stay in that browser. `npm test` checks citations, the workflow, the on-device tutor, and the disclosure.
 
 ## The tutor
 
@@ -23,6 +23,6 @@ To use Gemini later, copy `.env.example` to `.env.local`, set `GEMINI_API_KEY`, 
 
 ## What is saved
 
-The project, sources, drafts, and AI use log live in the browser’s local storage. PDF files are not uploaded. Adding a PDF keeps the file name and the notes you type. Zotero imports accept a BibTeX or RIS paste.
+Projects, sources, drafts, and the AI use log live in the browser’s local storage. PDF files are not uploaded. Adding a PDF keeps the file name and the notes you type. Zotero imports accept a BibTeX or RIS paste.
 
 The AI use log can mark a note Used, Adapted, or Didn’t use, and the disclosure preview lets you choose which excerpts to copy.

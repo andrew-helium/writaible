@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { findCitations, formatReference, matchingSource, missingFields, parseBibTeX, parseRIS } from "../lib/citations";
 import { buildDisclosure } from "../lib/disclosure";
-import { geminiEndpoint, geminiModel, geminiResponseText } from "../lib/gemini";
+import { geminiEndpoint, geminiModel, geminiResponseText, looksLikeGeminiKey } from "../lib/gemini";
 import { offlineTutor } from "../lib/offline-tutor";
-import { emptyProject, sampleProject } from "../lib/project-data";
+import { emptyProject, normalizeProject, sampleProject } from "../lib/project-data";
+import { plainText } from "../lib/rich-text";
 import { highlightHtml } from "../lib/text";
-import { parseModelJson, sanitizeFeedback } from "../lib/tutor-prompt";
+import { parseModelJson, sanitizeFeedback, tutorMessages } from "../lib/tutor-prompt";
+import { allowanceInstructions, showOffloadingWarning, tutorDecision } from "../lib/tutor-allowance";
+import { DEFAULT_TUTOR_ALLOWANCE } from "../lib/types";
 import type { LogEntry, SourceRecord } from "../lib/types";
-import { moveToken, reconcileOrder, suggestedTokens } from "../lib/workflow";
+import { addWorkflowCard, cleanLoop, defaultWorkflow, moveCard, moveToken, moveTokenTo, orderedSteps, reconcileOrder, suggestedTokens, workflowCards } from "../lib/workflow";
 
 const baseContext = {
   helpKind: "",
@@ -16,6 +19,8 @@ const baseContext = {
   selection: "",
   assignmentPrompt: "",
   researchQuestion: "",
+  writingFor: "",
+  helpOn: "",
   claim: "",
   sourceNotes: "",
   sources: [],
@@ -28,6 +33,10 @@ const baseContext = {
   sectionTitle: "",
   unmatchedCitations: [],
   missingCitationNotes: [],
+  allowed: { ...DEFAULT_TUTOR_ALLOWANCE },
+  bypass: [],
+  rulingNote: "",
+  writerNotes: [],
 };
 
 describe("citations", () => {
@@ -90,9 +99,54 @@ describe("workflow", () => {
     assert.equal(reconciled.includes("section:sec_intro"), true);
     assert.equal(reconcileOrder(null, sections), null);
   });
+
+  it("drops a dragged step into the position it was moved to", () => {
+    const order = ["brainstorm", "research", "outline", "draft"];
+    assert.deepEqual(moveTokenTo(order, "brainstorm", 2), ["research", "outline", "brainstorm", "draft"]);
+    assert.deepEqual(moveTokenTo(order, "draft", 0), ["draft", "brainstorm", "research", "outline"]);
+    assert.deepEqual(moveTokenTo(order, "outline", 2), order);
+  });
+
+  it("shows the Purdue step order until a project customizes it", () => {
+    assert.deepEqual(orderedSteps(null), ["brainstorm", "research", "outline", "draft", "revise", "format"]);
+    assert.deepEqual(orderedSteps(["format", "brainstorm", "section:sec_intro"]), [
+      "format",
+      "brainstorm",
+      "research",
+      "outline",
+      "draft",
+      "revise",
+    ]);
+  });
+
+  it("adds copies of a step until the list reaches 20", () => {
+    let cards = defaultWorkflow();
+    for (let index = 0; index < 20; index += 1) cards = addWorkflowCard(cards, "draft", `extra_${index}`);
+    assert.equal(cards.length, 20);
+    assert.equal(cards.filter((card) => card.step === "draft").length, 15);
+    assert.equal(workflowCards(cards).length, 20);
+  });
+
+  it("keeps a loop inside the chosen steps and a short description on each card", () => {
+    const cards = defaultWorkflow().map((card) =>
+      card.step === "outline" ? { ...card, note: "Claim before evidence" } : card,
+    );
+    const moved = moveCard(cards, "step_revise", -1);
+    assert.equal(moved[moved.findIndex((card) => card.id === "step_revise") + 1]?.id, "step_draft");
+    const loop = cleanLoop(cards, { startId: "step_outline", endId: "step_revise", times: 3 });
+    assert.deepEqual(loop, { startId: "step_outline", endId: "step_revise", times: 3 });
+    assert.equal(cleanLoop(cards, { startId: "missing", endId: "step_draft", times: null }), null);
+    assert.equal(cards.find((card) => card.step === "outline")?.note, "Claim before evidence");
+  });
 });
 
 describe("tutor text", () => {
+  it("reads formatted writing as plain sentences", () => {
+    assert.equal(plainText("A plain sentence."), "A plain sentence.");
+    assert.equal(plainText("<p>A <strong>claim</strong>.</p><p>Then evidence.</p>").replace(/\s+/g, " ").trim(), "A claim. Then evidence.");
+    assert.equal(plainText("<p><br></p>").trim(), "");
+  });
+
   it("escapes markup in the highlighted page", () => {
     const html = highlightHtml("Use <script> and keep going.", "keep");
     assert.equal(html.includes("<script>"), false);
@@ -148,6 +202,60 @@ describe("tutor text", () => {
     assert.match(feedback.feedback, /kind of study|notes/i);
     assert.equal(/doi\.org|et al\./i.test(feedback.feedback), false);
   });
+
+  it("follows a decision the writer already recorded", () => {
+    const feedback = offlineTutor({
+      ...baseContext,
+      step: "brainstorm",
+      draft: "I am interested in both attendance and student sleep, and I cannot investigate both.",
+      writerNotes: [{ text: "Decided: Keep the question on sleep, not attendance.", disposition: "adapted" }],
+    });
+    assert.match(feedback.feedback, /Keep the question on sleep/);
+  });
+
+  it("does not generate a model while reasoning is off", () => {
+    const feedback = offlineTutor({
+      ...baseContext,
+      step: "draft",
+      helpKind: "model",
+      draft: "Printed copies traveled farther than a handwritten exemplar.",
+    });
+    assert.equal(/community garden/i.test(feedback.feedback), false);
+    assert.match(feedback.feedback, /will not generate/i);
+  });
+
+  it("may show a move on another topic when idea and reasoning are allowed", () => {
+    const feedback = offlineTutor({
+      ...baseContext,
+      step: "draft",
+      helpKind: "model",
+      draft: "Printed copies traveled farther than a handwritten exemplar.",
+      allowed: { surface: true, structural: true, idea: true, reasoning: true },
+    });
+    assert.match(feedback.feedback, /community garden/i);
+  });
+});
+
+describe("tutor allowance", () => {
+  it("starts with only surface help and warns when another function is on", () => {
+    assert.deepEqual(normalizeProject({}).tutorAllowance, DEFAULT_TUTOR_ALLOWANCE);
+    assert.equal(showOffloadingWarning(DEFAULT_TUTOR_ALLOWANCE), false);
+    assert.equal(showOffloadingWarning({ ...DEFAULT_TUTOR_ALLOWANCE, reasoning: true }), true);
+    assert.match(allowanceInstructions(DEFAULT_TUTOR_ALLOWANCE), /Reasoning is not allowed/);
+    const denied = tutorDecision(DEFAULT_TUTOR_ALLOWANCE, [], "structural");
+    assert.equal(denied.accepted, false);
+    assert.match(denied.reason, /Structural is not allowed/);
+    assert.match(denied.reason, /Allowed: Surface/);
+    assert.match(denied.reason, /Not allowed: Structural, Idea, Reasoning/);
+    const lifted = tutorDecision(DEFAULT_TUTOR_ALLOWANCE, ["structural"], "structural");
+    assert.equal(lifted.accepted, true);
+    assert.match(lifted.reason, /restriction is lifted/);
+    const open = allowanceInstructions({ surface: true, structural: true, idea: true, reasoning: true });
+    assert.match(open, /none of those areas is restricted/);
+    const messages = tutorMessages({ ...baseContext, step: "draft", writerNotes: [{ text: "Decided: Trust stays local.", disposition: "used" }] });
+    assert.match(messages.user, /Trust stays local/);
+    assert.match(messages.system, /Do not generate a warrant/);
+  });
 });
 
 describe("disclosure", () => {
@@ -170,6 +278,10 @@ describe("disclosure", () => {
       why: "",
       nextAction: "",
       label: "Self-reported",
+      ruling: "",
+      rulingAccepted: false,
+      rulingFunction: "",
+      rulingVerdict: null,
       disposition: "adapted",
       changeNote: "I kept one search and dropped the rest.",
       beforeText: "before",
@@ -227,6 +339,10 @@ function blankEntry(id: string): LogEntry {
     why: "",
     nextAction: "",
     label: "Note",
+    ruling: "",
+    rulingAccepted: false,
+    rulingFunction: "",
+    rulingVerdict: null,
     disposition: null,
     changeNote: "",
     beforeText: "",
@@ -240,6 +356,13 @@ function blankEntry(id: string): LogEntry {
 }
 
 describe("gemini", () => {
+  it("accepts a current Gemini key and an older one", () => {
+    assert.equal(looksLikeGeminiKey("AQ.Ab8RN6LEVE0123456789abcdef"), true);
+    assert.equal(looksLikeGeminiKey("AIzaSyA0123456789abcdefghijklm"), true);
+    assert.equal(looksLikeGeminiKey("AQ.short"), false);
+    assert.equal(looksLikeGeminiKey("AQ.Ab8RN6LEVE0123456789 key"), false);
+  });
+
   it("keeps the model id inside the generateContent path", () => {
     assert.equal(geminiModel(undefined), "gemini-2.5-flash");
     assert.equal(geminiModel("gemini-2.5-pro"), "gemini-2.5-pro");

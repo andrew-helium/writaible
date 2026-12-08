@@ -1,0 +1,170 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { useProject } from "@/components/project-provider";
+import { Checkbox } from "@/components/ui/checkbox";
+import { WorkflowEditor } from "@/components/workflow-editor";
+import { OFFLOADING_WARNING, TUTOR_FUNCTIONS, type TutorFunctionId } from "@/lib/types";
+import { showOffloadingWarning } from "@/lib/tutor-allowance";
+
+type GeminiStatus = {
+  configured: boolean;
+  model: string;
+};
+
+export function SettingsSheet({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { project, update } = useProject();
+  const [status, setStatus] = useState<GeminiStatus | null>(null);
+  const [apiKey, setApiKey] = useState("");
+  const [notice, setNotice] = useState("");
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancel = false;
+    setNotice("");
+    fetch("/api/gemini")
+      .then((response) => response.json())
+      .then((body: GeminiStatus) => {
+        if (!cancel) setStatus(body);
+      })
+      .catch(() => {
+        if (!cancel) setStatus(null);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [open]);
+
+  async function saveKey() {
+    setPending(true);
+    setNotice("");
+    try {
+      const response = await fetch("/api/gemini", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apiKey }),
+      });
+      const body = (await response.json()) as { ok?: boolean; error?: string; configured?: boolean; model?: string };
+      if (!response.ok || !body.ok) {
+        setNotice(body.error || "The key could not be saved.");
+        return;
+      }
+      setApiKey("");
+      setStatus({ configured: true, model: body.model || status?.model || "gemini-2.5-flash" });
+      setNotice("Saved in .env.local on this computer. The key is not stored in the browser. Restart the dev server if a tutor request still uses the built-in tutor.");
+    } catch {
+      setNotice("The key could not be saved.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function setFunction(id: TutorFunctionId, checked: boolean) {
+    update((current) => ({
+      ...current,
+      tutorAllowance: { ...current.tutorAllowance, [id]: checked },
+      tutorBypass: (current.tutorBypass ?? []).filter((item) => item !== id),
+    }));
+  }
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+        <SheetHeader>
+          <SheetTitle className="serif text-2xl">Settings</SheetTitle>
+          <SheetDescription>
+            The tutor uses what you are writing for, what you want help on, and what you later say you decided or set aside.
+          </SheetDescription>
+        </SheetHeader>
+        <div className="grid gap-8 px-4 pb-6">
+          <WorkflowEditor active={open} />
+          <fieldset className="border-t border-border pt-6">
+            <legend id="tutor-functions-heading" className="serif text-2xl">
+              Allowed functions of the AI tutor
+            </legend>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              Checked means the tutor may do that work. Unchecked means it asks you to do it.
+            </p>
+            <div className="mt-4 grid gap-4">
+              {TUTOR_FUNCTIONS.map((item) => (
+                <label key={item.id} className="flex items-start gap-3" htmlFor={`tutor-function-${item.id}`}>
+                  <Checkbox
+                    id={`tutor-function-${item.id}`}
+                    className="mt-1"
+                    checked={project.tutorAllowance[item.id]}
+                    onCheckedChange={(checked) => setFunction(item.id, checked)}
+                  />
+                  <span>
+                    <span className="text-sm font-medium">{item.label}</span>
+                    <span className="mt-0.5 block text-sm leading-6 text-muted-foreground">{item.description}</span>
+                    {!project.tutorAllowance[item.id] && (project.tutorBypass ?? []).includes(item.id) ? (
+                      <span className="mt-1 block text-sm leading-6">
+                        Set aside: you said a denial of this was not true.
+                      </span>
+                    ) : null}
+                  </span>
+                </label>
+              ))}
+            </div>
+            {showOffloadingWarning(project.tutorAllowance) ? (
+              <p className="mt-4 text-sm leading-6" role="status">
+                {OFFLOADING_WARNING}
+              </p>
+            ) : null}
+          </fieldset>
+          <section aria-labelledby="gemini-heading" className="border-t border-border pt-6">
+            <h2 id="gemini-heading" className="serif text-2xl">
+              Gemini API key
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              {status?.configured
+                ? `A key is set for ${status.model}. Asking the tutor can send the open page to Gemini.`
+                : "No key is set, so the tutor stays on this device. A key from Google AI Studio lets the same questions go to Gemini. It is saved only in .env.local."}
+            </p>
+            <p className="mt-2 text-sm leading-6">
+              <a className="underline underline-offset-4" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+                Get a Gemini API key
+              </a>
+            </p>
+            <label htmlFor="gemini-api-key" className="mt-4 block text-sm font-medium">
+              API key
+            </label>
+            <Input
+              id="gemini-api-key"
+              type="password"
+              autoComplete="off"
+              value={apiKey}
+              placeholder="Paste the key"
+              className="mt-2"
+              onChange={(event) => setApiKey(event.target.value)}
+            />
+            <Button type="button" className="mt-3" disabled={pending || apiKey.trim().length === 0} onClick={() => void saveKey()}>
+              {pending ? "Saving" : "Save API key"}
+            </Button>
+            {notice ? (
+              <p className="mt-3 text-sm leading-6 text-muted-foreground" role="status">
+                {notice}
+              </p>
+            ) : null}
+          </section>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}

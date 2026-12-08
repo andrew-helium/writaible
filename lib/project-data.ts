@@ -6,8 +6,12 @@ import type {
   OutlineSection,
   Project,
   SourceRecord,
+  WorkflowCard,
+  WorkflowLoop,
 } from "@/lib/types";
-import { STEPS } from "@/lib/types";
+import { DEFAULT_TUTOR_ALLOWANCE, STEPS, TUTOR_FUNCTIONS, type TutorAllowance, type TutorFunctionId } from "@/lib/types";
+import { plainText } from "@/lib/rich-text";
+import { WORKFLOW_LIMIT, WORKFLOW_NOTE_LIMIT, isStepToken } from "@/lib/workflow";
 
 const SOURCE_ORIGINS = new Set(["manual", "pdf", "zotero"]);
 const SOURCE_KINDS = new Set(["journal", "book", "chapter", "webpage", "report", "other"]);
@@ -16,6 +20,50 @@ const DISPOSITIONS = new Set(["used", "adapted", "unused"]);
 
 function asString(value: unknown, fallback = "") {
   return typeof value === "string" ? value : fallback;
+}
+
+function tutorAllowance(value: unknown): TutorAllowance {
+  const raw = value && typeof value === "object" ? (value as Partial<TutorAllowance>) : {};
+  return {
+    surface: raw.surface !== false,
+    structural: raw.structural === true,
+    idea: raw.idea === true,
+    reasoning: raw.reasoning === true,
+  };
+}
+
+function workflowList(value: unknown): WorkflowCard[] | null {
+  if (!Array.isArray(value)) return null;
+  const cards: WorkflowCard[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Partial<WorkflowCard>;
+    const id = asString(raw.id);
+    if (!id || seen.has(id) || !isStepToken(asString(raw.step))) continue;
+    seen.add(id);
+    cards.push({ id, step: raw.step as WorkflowCard["step"], note: asString(raw.note).slice(0, WORKFLOW_NOTE_LIMIT) });
+    if (cards.length === WORKFLOW_LIMIT) break;
+  }
+  return cards.length ? cards : null;
+}
+
+function workflowLoop(value: unknown, cards: WorkflowCard[] | null): WorkflowLoop | null {
+  if (!value || typeof value !== "object" || !cards) return null;
+  const raw = value as Partial<WorkflowLoop>;
+  const startId = asString(raw.startId);
+  const endId = asString(raw.endId);
+  if (!cards.some((card) => card.id === startId) || !cards.some((card) => card.id === endId)) return null;
+  if (raw.times === null) return { startId, endId, times: null };
+  if (typeof raw.times === "number" && Number.isInteger(raw.times) && raw.times >= 1) {
+    return { startId, endId, times: Math.min(20, raw.times) };
+  }
+  return { startId, endId, times: null };
+}
+
+function tutorBypass(value: unknown): TutorFunctionId[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is TutorFunctionId => TUTOR_FUNCTIONS.some((fn) => fn.id === item));
 }
 
 function asRecord(value: unknown): Record<string, string> {
@@ -27,15 +75,29 @@ function asRecord(value: unknown): Record<string, string> {
   return drafts;
 }
 
+export function createId(prefix: string) {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return `${prefix}_${crypto.randomUUID()}`;
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export function emptyProject(): Project {
   return {
     version: 1,
+    id: createId("project"),
     title: "",
+    writingFor: "",
+    helpOn: "",
+    tutorAllowance: { ...DEFAULT_TUTOR_ALLOWANCE },
+    tutorBypass: [],
     assignmentPrompt: "",
     researchQuestion: "",
     style: "MLA",
     wordGoal: 500,
     customOrder: null,
+    workflow: null,
+    workflowLoop: null,
+    loopPass: 0,
+    loopOpen: true,
     brainstormDoc: "",
     mindNodes: [],
     researchNotes: "",
@@ -132,6 +194,12 @@ function logEntry(value: unknown): LogEntry | null {
     why: asString(raw.why),
     nextAction: asString(raw.nextAction),
     label: asString(raw.label),
+    ruling: asString(raw.ruling),
+    rulingAccepted: raw.rulingAccepted === true,
+    rulingFunction: TUTOR_FUNCTIONS.some((item) => item.id === raw.rulingFunction)
+      ? (raw.rulingFunction as TutorFunctionId)
+      : "",
+    rulingVerdict: raw.rulingVerdict === "true" || raw.rulingVerdict === "false" ? raw.rulingVerdict : null,
     disposition: DISPOSITIONS.has(asString(raw.disposition))
       ? (raw.disposition as LogEntry["disposition"])
       : null,
@@ -171,7 +239,12 @@ export function normalizeProject(input: unknown): Project {
   const goal = typeof raw.wordGoal === "number" && raw.wordGoal > 0 ? Math.min(raw.wordGoal, 20000) : 500;
   return {
     ...base,
+    id: asString(raw.id) || base.id,
     title: asString(raw.title),
+    writingFor: asString(raw.writingFor).slice(0, 280),
+    helpOn: asString(raw.helpOn).slice(0, 280),
+    tutorAllowance: tutorAllowance(raw.tutorAllowance),
+    tutorBypass: tutorBypass(raw.tutorBypass),
     assignmentPrompt: asString(raw.assignmentPrompt),
     researchQuestion: asString(raw.researchQuestion),
     style: STYLES.has(asString(raw.style)) ? (raw.style as Project["style"]) : "MLA",
@@ -179,6 +252,10 @@ export function normalizeProject(input: unknown): Project {
     customOrder: Array.isArray(raw.customOrder)
       ? raw.customOrder.filter((token): token is string => typeof token === "string")
       : null,
+    workflow: workflowList(raw.workflow),
+    workflowLoop: workflowLoop(raw.workflowLoop, workflowList(raw.workflow)),
+    loopPass: typeof raw.loopPass === "number" && raw.loopPass >= 0 ? Math.min(100, Math.trunc(raw.loopPass)) : 0,
+    loopOpen: raw.loopOpen !== false,
     brainstormDoc: asString(raw.brainstormDoc),
     mindNodes: Array.isArray(raw.mindNodes)
       ? raw.mindNodes.map(node).filter((item): item is MindNode => item !== null)
@@ -219,12 +296,19 @@ export function normalizeProject(input: unknown): Project {
   };
 }
 
+export function projectLabel(project: Project) {
+  const source = project.title.trim() || project.writingFor.trim();
+  if (!source) return "Untitled project";
+  const sentence = source.split(/(?<=[.?!])\s/)[0] ?? source;
+  return sentence.length > 80 ? `${sentence.slice(0, 80).trimEnd()}…` : sentence;
+}
+
 export function projectWordCount(project: Project) {
   const chunks = [
-    project.brainstormDoc,
-    project.researchNotes,
+    plainText(project.brainstormDoc),
+    plainText(project.researchNotes),
     project.claim,
-    ...Object.values(project.drafts),
+    ...Object.values(project.drafts).map((text) => plainText(text)),
   ];
   return chunks.reduce((total, text) => {
     const trimmed = text.trim();
@@ -236,7 +320,7 @@ export function projectWordCount(project: Project) {
 export function joinedDraft(project: Project) {
   return project.sections
     .map((section) => {
-      const body = project.drafts[section.id] ?? "";
+      const body = plainText(project.drafts[section.id] ?? "");
       if (!section.title.trim() && !body.trim()) return "";
       return `${section.title}\n\n${body}`.trim();
     })
@@ -248,7 +332,12 @@ export function sampleProject(): Project {
   const now = "2026-03-02T15:00:00.000Z";
   return {
     version: 1,
+    id: "project_sample",
     title: "Beyond the Printing Press",
+    writingFor: "A seminar essay of 1,200–1,500 words responding to Elizabeth Eisenstein’s claim about print.",
+    helpOn: "Hearing my own argument instead of only summarizing the historians.",
+    tutorAllowance: { ...DEFAULT_TUTOR_ALLOWANCE },
+    tutorBypass: [],
     assignmentPrompt:
       "In 1,200–1,500 words, respond to Elizabeth Eisenstein’s claim that print standardized knowledge and spread ideas. Use at least one source that complicates her account. Your reader should be able to tell when you are summarizing a historian and when you are making your own claim.",
     researchQuestion:
@@ -256,6 +345,10 @@ export function sampleProject(): Project {
     style: "MLA",
     wordGoal: 1400,
     customOrder: null,
+    workflow: null,
+    workflowLoop: null,
+    loopPass: 0,
+    loopOpen: true,
     brainstormDoc:
       "I keep coming back to two things: Eisenstein’s story of rapid, standardizing change, and Johns’s insistence that local printers and readers resisted that story. I am also curious about oral news that kept circulating after print arrived. The outcome I care about is not how many books existed, but whether people in one city actually started trusting the same text.",
     mindNodes: [

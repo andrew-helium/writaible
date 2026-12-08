@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
+import { plainText } from "@/lib/rich-text";
 import { createId, countWords } from "@/lib/text";
 import { moveSection } from "@/lib/workflow";
 
@@ -82,7 +83,7 @@ export function OutlineBoard() {
                   }
                 />
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {countWords(project.drafts[section.id] ?? "")} words on the linked draft page
+                  {countWords(plainText(project.drafts[section.id] ?? ""))} words on the linked draft page
                 </p>
               </div>
               <div className="flex flex-col gap-1">
@@ -112,7 +113,7 @@ export function OutlineBoard() {
               type="button"
               className="mt-2 text-xs text-muted-foreground underline-offset-2 hover:underline"
               onClick={() => {
-                if ((project.drafts[section.id] ?? "").trim()) setPendingDelete(section.id);
+                if (plainText(project.drafts[section.id] ?? "").trim()) setPendingDelete(section.id);
                 else remove(section.id);
               }}
             >

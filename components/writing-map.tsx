@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { Field } from "@/components/field";
+import { useRef, useState } from "react";
 import { TopBar } from "@/components/top-bar";
 import { useProject } from "@/components/project-provider";
 import { Button } from "@/components/ui/button";
@@ -14,12 +13,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { emptyProject, projectWordCount, sampleProject } from "@/lib/project-data";
-import { STEP_META, type StepKey } from "@/lib/types";
-import { countWords, excerpt } from "@/lib/text";
-import { moveToken, suggestedTokens } from "@/lib/workflow";
+import { STEP_META, WRITING_PROCESS_SOURCE, type StepKey } from "@/lib/types";
+import { plainText } from "@/lib/rich-text";
+import { cleanLoop, loopBounds, workflowCards } from "@/lib/workflow";
 
 const STEP_HREFS: Record<StepKey, string> = {
   brainstorm: "/workspace/brainstorm",
@@ -30,298 +27,223 @@ const STEP_HREFS: Record<StepKey, string> = {
   format: "/workspace/format",
 };
 
+const ANSWER_LIMIT = 280;
+const CONTEXT_NUDGE = "Please give a brief answer to provide context.";
+
+function answersReady(writingFor: string, helpOn: string) {
+  return Boolean(writingFor.trim() && helpOn.trim());
+}
+
 function hasStarted(step: StepKey, project: ReturnType<typeof useProject>["project"]) {
-  if (step === "brainstorm") return Boolean(project.brainstormDoc.trim() || project.mindNodes.length);
-  if (step === "research") return Boolean(project.researchNotes.trim() || project.sources.length);
+  if (step === "brainstorm") return Boolean(plainText(project.brainstormDoc).trim() || project.mindNodes.length);
+  if (step === "research") return Boolean(plainText(project.researchNotes).trim() || project.sources.length);
   if (step === "outline") return Boolean(project.claim.trim() || project.sections.length);
-  if (step === "draft") return Object.values(project.drafts).some((text) => text.trim());
+  if (step === "draft") return Object.values(project.drafts).some((text) => plainText(text).trim());
   if (step === "revise") return Boolean(project.instructorFeedback.trim() || project.revisionPriority.trim());
   return project.sources.length > 0;
 }
 
 export function WritingMap() {
-  const { project, update, replace } = useProject();
-  const [orderOpen, setOrderOpen] = useState(false);
-  const [assignmentOpen, setAssignmentOpen] = useState(true);
-  const [confirm, setConfirm] = useState<"sample" | "clear" | null>(null);
-  const words = projectWordCount(project);
-  const order = project.customOrder ?? suggestedTokens(project.sections);
-  const started = words > 0 || project.sources.length > 0 || project.log.length > 0 || project.title.trim().length > 0;
+  const { project, update } = useProject();
+  const ready = answersReady(project.writingFor, project.helpOn);
+  const [trackedId, setTrackedId] = useState(project.id);
+  const [prompt, setPrompt] = useState<"questions" | "steps" | null>(ready ? null : "questions");
+  const [nudge, setNudge] = useState(false);
+  const writingRef = useRef<HTMLTextAreaElement>(null);
+  const helpRef = useRef<HTMLTextAreaElement>(null);
+  const cards = workflowCards(project.workflow);
+  const bounds = loopBounds(cards, cleanLoop(cards, project.workflowLoop));
 
-  const grouped = project.customOrder === null;
-
-  const cards = useMemo(() => {
-    if (!grouped) return order;
-    return ["brainstorm", "research", "outline", "draft", "revise", "format"];
-  }, [grouped, order]);
-
-  function tokenLabel(token: string) {
-    if (token.startsWith("section:")) {
-      const id = token.slice("section:".length);
-      return project.sections.find((section) => section.id === id)?.title || "Draft section";
-    }
-    if (token === "draft") return "Rough draft";
-    return STEP_META[token as StepKey]?.label ?? token;
+  if (project.id !== trackedId) {
+    setTrackedId(project.id);
+    setPrompt(ready ? null : "questions");
+    setNudge(false);
   }
 
-  function move(token: string, direction: -1 | 1) {
-    const base = project.customOrder ?? suggestedTokens(project.sections);
-    update((current) => ({ ...current, customOrder: moveToken(base, token, direction) }));
+  function setAnswer(key: "writingFor" | "helpOn", value: string) {
+    const next = value.slice(0, ANSWER_LIMIT);
+    const writingFor = key === "writingFor" ? next : project.writingFor;
+    const helpOn = key === "helpOn" ? next : project.helpOn;
+    if (answersReady(writingFor, helpOn)) setNudge(false);
+    update((current) => ({
+      ...current,
+      [key]: next,
+      title:
+        key === "writingFor" && (!current.title.trim() || current.title === current.writingFor) ? next : current.title,
+    }));
+  }
+
+  function continueToSteps() {
+    if (!project.writingFor.trim()) {
+      setNudge(true);
+      writingRef.current?.focus();
+      return;
+    }
+    if (!project.helpOn.trim()) {
+      setNudge(true);
+      helpRef.current?.focus();
+      return;
+    }
+    setNudge(false);
+    setPrompt("steps");
+  }
+
+  function viewProjects() {
+    setNudge(false);
+    setPrompt(null);
+    window.dispatchEvent(new Event("writable-open-projects"));
   }
 
   return (
     <>
       <TopBar />
-      <main id="main" className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
-        <div className="grid items-end gap-8 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.2fr)]">
-          <div>
-            <p className="kicker">One project, saved in this browser</p>
-            <label htmlFor="project-title" className="serif mt-4 block text-4xl leading-[1.05] tracking-tight sm:text-5xl">
-              What are you working on right now?
-            </label>
-            <Input
-              id="project-title"
-              value={project.title}
-              placeholder="A seminar paper, a lab report, a close reading"
-              aria-describedby="project-title-hint"
-              className="serif mt-5 h-auto border-0 bg-transparent px-0 text-xl shadow-none focus-visible:ring-0 md:text-xl"
-              onChange={(event) => update((current) => ({ ...current, title: event.target.value }))}
-            />
-            <p id="project-title-hint" className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-              Pick any step. Each one keeps its own page, and you can keep another page open beside it.
-            </p>
-            <p className="mt-6 text-sm text-muted-foreground">
-              {words} / {project.wordGoal} words on the pages
-            </p>
-            <div className="mt-2 h-1 max-w-xs overflow-hidden rounded-full bg-muted" aria-hidden="true">
-              <div
-                className="h-full bg-primary"
-                style={{ width: `${Math.min(100, Math.round((words / Math.max(project.wordGoal, 1)) * 100))}%` }}
-              />
-            </div>
-          </div>
-
-          <details
-            className="rounded-2xl border border-border bg-card/80 p-4"
-            open={assignmentOpen}
-            onToggle={(event) => setAssignmentOpen(event.currentTarget.open)}
-          >
-            <summary className="cursor-pointer text-sm font-medium">Assignment details</summary>
-            <div className="mt-4 grid gap-4">
-              <Field
-                id="assignment-prompt"
-                label="Assignment prompt"
-                hint="The tutor reads this with the page you have open."
-              >
-                <Textarea
-                  id="assignment-prompt"
-                  value={project.assignmentPrompt}
-                  aria-describedby="assignment-prompt-hint"
-                  className="min-h-28 bg-background/60"
-                  onChange={(event) => update((current) => ({ ...current, assignmentPrompt: event.target.value }))}
-                />
-              </Field>
-              <Field id="research-question" label="Research question">
-                <Textarea
-                  id="research-question"
-                  value={project.researchQuestion}
-                  className="min-h-20 bg-background/60"
-                  onChange={(event) => update((current) => ({ ...current, researchQuestion: event.target.value }))}
-                />
-              </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field id="word-goal" label="Word goal">
-                  <Input
-                    id="word-goal"
-                    type="number"
-                    min={100}
-                    max={20000}
-                    value={project.wordGoal}
-                    onChange={(event) =>
-                      update((current) => ({
-                        ...current,
-                        wordGoal: Math.min(20000, Math.max(100, Number(event.target.value) || 500)),
-                      }))
-                    }
-                  />
-                </Field>
-                <Field id="citation-style" label="Citation style">
-                  <select
-                    id="citation-style"
-                    className="field-select"
-                    value={project.style}
-                    onChange={(event) =>
-                      update((current) => ({
-                        ...current,
-                        style: event.target.value as typeof current.style,
-                      }))
-                    }
-                  >
-                    <option value="MLA">MLA</option>
-                    <option value="APA">APA</option>
-                    <option value="Chicago">Chicago</option>
-                  </select>
-                </Field>
+      <main id="main" className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
+        <div className="max-w-xl py-8">
+          <p className="serif text-4xl leading-tight tracking-tight">Start with a little context.</p>
+          <p className="mt-3 text-sm leading-6 text-muted-foreground">
+            These answers help tailor our writing tutor to your needs.
+          </p>
+          {ready ? (
+            <div className="mt-8">
+              <h2 className="serif text-2xl leading-tight">What are you writing for?</h2>
+              <p className="mt-2 text-sm leading-6">{project.writingFor}</p>
+              <h2 className="serif mt-6 text-2xl leading-tight">What would you like help on?</h2>
+              <p className="mt-2 text-sm leading-6">{project.helpOn}</p>
+              <div className="mt-6 flex flex-wrap gap-2">
+                <Button type="button" variant="outline" onClick={() => setPrompt("questions")}>
+                  Edit answers
+                </Button>
+              </div>
+              <div className="mt-8">
+                <h2 className="serif text-3xl leading-tight">Where are you in the process?</h2>
+                <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                  Choose any step. Each one keeps its own page.
+                  {bounds && project.workflowLoop
+                    ? project.workflowLoop.times === null
+                      ? " The marked steps repeat until you stop."
+                      : ` The marked steps repeat ${project.workflowLoop.times} ${project.workflowLoop.times === 1 ? "time" : "times"}.`
+                    : ""}
+                </p>
+                <div className="mt-4 border-t border-border">
+                  {cards.map((card, index) => {
+                    const meta = STEP_META[card.step];
+                    const inLoop = bounds ? index >= bounds.start && index <= bounds.end : false;
+                    return (
+                      <Link key={card.id} href={STEP_HREFS[card.step]} className="step-choice">
+                        <span className="kicker pt-1">{String(index + 1).padStart(2, "0")}</span>
+                        <span className="min-w-0">
+                          <span className="serif block text-xl leading-tight">{meta.label}</span>
+                          <span className="mt-1 block text-sm leading-6 text-muted-foreground">
+                            {card.note || meta.blurb}
+                          </span>
+                        </span>
+                        <span className="kicker pt-1">{inLoop ? "Loop" : hasStarted(card.step, project) ? "Started" : "Open"}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-          </details>
+          ) : (
+            <Button type="button" className="mt-6" onClick={() => setPrompt("questions")}>
+              Answer the two questions
+            </Button>
+          )}
         </div>
 
-        <div className="mt-10 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {cards.map((token, index) => {
-            if (token === "draft" && grouped) {
-              return (
-                <section key="draft" className="map-card sm:col-span-2 xl:col-span-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="kicker">{STEP_META.draft.index}</p>
-                      <h2 className="mt-2 text-3xl">
-                        <Link href="/workspace/draft" className="hover:underline">
-                          Rough draft
-                        </Link>
-                      </h2>
-                      <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">{STEP_META.draft.blurb}</p>
-                    </div>
-                    <p className="kicker">{Object.values(project.drafts).reduce((sum, text) => sum + countWords(text), 0)} words</p>
-                  </div>
-                  {project.sections.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">
-                      Add sections in Outlining. Each one gets its own draft page, and renaming it keeps that page.
-                    </p>
-                  ) : (
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {project.sections.map((section) => (
-                        <Link key={section.id} href={`/workspace/draft/${section.id}`} className="section-chip">
-                          <strong>{section.title || "Untitled section"}</strong>
-                          <span className="text-xs text-muted-foreground">
-                            {countWords(project.drafts[section.id] ?? "")} words
-                            {project.drafts[section.id]?.trim()
-                              ? ` · ${excerpt(project.drafts[section.id], 72)}`
-                              : " · Empty page"}
-                          </span>
-                        </Link>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              );
-            }
-
-            if (token.startsWith("section:")) {
-              const id = token.slice("section:".length);
-              const section = project.sections.find((item) => item.id === id);
-              if (!section) return null;
-              return (
-                <Link key={token} href={`/workspace/draft/${section.id}`} className="map-card">
-                  <p className="kicker">{String(index + 1).padStart(2, "0")} · Draft section</p>
-                  <h2 className="text-2xl">{section.title || "Untitled section"}</h2>
-                  <p className="text-sm leading-6 text-muted-foreground">
-                    {excerpt(project.drafts[section.id] ?? "", 110) || "This page is still empty."}
-                  </p>
-                  <p className="kicker mt-auto">{countWords(project.drafts[section.id] ?? "")} words</p>
-                </Link>
-              );
-            }
-
-            const step = token as StepKey;
-            const meta = STEP_META[step];
-            if (!meta) return null;
-            return (
-              <Link key={token} href={STEP_HREFS[step]} className="map-card">
-                <p className="kicker">{grouped ? meta.index : String(index + 1).padStart(2, "0")}</p>
-                <h2 className="text-3xl">{meta.label}</h2>
-                <p className="text-sm leading-6 text-muted-foreground">{meta.blurb}</p>
-                <p className="kicker mt-auto">{hasStarted(step, project) ? "Started" : "Not started"}</p>
-              </Link>
-            );
-          })}
-        </div>
-
-        <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <button type="button" className="text-sm underline-offset-4 hover:underline" onClick={() => setOrderOpen((open) => !open)}>
-            {orderOpen ? "Hide workflow order" : "Adjust the order of these steps"}
-          </button>
-          <button type="button" className="text-sm text-muted-foreground underline-offset-4 hover:underline" onClick={() => setConfirm("sample")}>
-            Open the sample essay
-          </button>
-          <button type="button" className="text-sm text-muted-foreground underline-offset-4 hover:underline" onClick={() => setConfirm("clear")}>
-            Clear this project
-          </button>
-        </div>
-
-        {orderOpen ? (
-          <section className="mt-4 rounded-2xl border border-border bg-card/80 p-4" aria-labelledby="workflow-heading">
-            <h2 id="workflow-heading" className="serif text-2xl">
-              Your workflow
-            </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-              The suggested map stays as it is until you move a card. You can put outlining before research, or bring one draft section forward and leave the others where they are. The outline order for a reader is separate, and it stays linked to each draft page.
+        <Dialog open={prompt === "questions"} onOpenChange={(open) => !open && setPrompt(null)}>
+          <DialogContent className="sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="serif pr-8 text-3xl leading-tight font-normal">
+                <label htmlFor="writing-for">What are you writing for?</label>
+              </DialogTitle>
+              <DialogDescription>These answers help tailor our writing tutor to your needs.</DialogDescription>
+            </DialogHeader>
+            <Textarea
+              id="writing-for"
+              ref={writingRef}
+              value={project.writingFor}
+              rows={2}
+              maxLength={ANSWER_LIMIT}
+              autoFocus
+              placeholder="A first-year seminar essay on how a city remembers a flood"
+              aria-describedby={nudge ? "intake-hint intake-nudge" : "intake-hint"}
+              aria-invalid={nudge && !project.writingFor.trim()}
+              className="prompt-answer field-sizing-fixed"
+              onChange={(event) => setAnswer("writingFor", event.target.value)}
+            />
+            <label htmlFor="help-on" className="serif text-3xl leading-tight">
+              What would you like help on?
+            </label>
+            <Textarea
+              id="help-on"
+              ref={helpRef}
+              value={project.helpOn}
+              rows={2}
+              maxLength={ANSWER_LIMIT}
+              placeholder="Turning a broad topic into a question I can actually research"
+              aria-describedby={nudge ? "intake-hint intake-nudge" : "intake-hint"}
+              aria-invalid={nudge && !project.helpOn.trim()}
+              className="prompt-answer field-sizing-fixed"
+              onChange={(event) => setAnswer("helpOn", event.target.value)}
+            />
+            <p id="intake-hint" className="sr-only">
+              These answers help tailor our writing tutor to your needs.
             </p>
-            <ol className="mt-4 grid gap-2">
-              {order.map((token, index) => (
-                <li key={token} className="flex items-center gap-2 rounded-xl border border-border bg-background/70 px-3 py-2">
-                  <span className="kicker w-8">{String(index + 1).padStart(2, "0")}</span>
-                  <span className="min-w-0 flex-1 truncate text-sm">{tokenLabel(token)}</span>
-                  <Button type="button" variant="outline" size="sm" aria-label={`Move ${tokenLabel(token)} up`} onClick={() => move(token, -1)} disabled={index === 0}>
-                    Up
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    aria-label={`Move ${tokenLabel(token)} down`}
-                    onClick={() => move(token, 1)}
-                    disabled={index === order.length - 1}
-                  >
-                    Down
-                  </Button>
-                </li>
-              ))}
-            </ol>
-            <button
-              type="button"
-              className="mt-3 text-sm underline-offset-4 hover:underline"
-              onClick={() => update((current) => ({ ...current, customOrder: null }))}
-            >
-              Use the suggested map
-            </button>
-          </section>
-        ) : null}
+            {nudge ? (
+              <p id="intake-nudge" className="text-sm leading-6 text-muted-foreground" role="status">
+                {CONTEXT_NUDGE}
+              </p>
+            ) : null}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={viewProjects}>
+                View projects
+              </Button>
+              <Button type="button" onClick={continueToSteps}>
+                Continue
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
-        <p className="mt-10 max-w-2xl text-sm leading-6 text-muted-foreground">
-          The tutor on this desk is built in, so your page stays on this device. After a Gemini key is added, asking the tutor sends the assignment, your notes, and the open page to Gemini. Nothing is saved on a server.
-        </p>
+        <Dialog open={prompt === "steps"} onOpenChange={(open) => !open && setPrompt(ready ? null : "questions")}>
+          <DialogContent className="step-dialog sm:max-w-2xl">
+            <DialogHeader className="shrink-0">
+              <DialogTitle className="serif text-3xl leading-tight font-normal">Where are you in the process?</DialogTitle>
+              <DialogDescription>Choose the step you are on. Each one keeps its own page.</DialogDescription>
+            </DialogHeader>
+            <div className="step-dialog-list border-t border-border">
+              {cards.map((card, index) => {
+                const meta = STEP_META[card.step];
+                const inLoop = bounds ? index >= bounds.start && index <= bounds.end : false;
+                return (
+                  <Link key={card.id} href={STEP_HREFS[card.step]} className="step-choice">
+                    <span className="kicker pt-1">{String(index + 1).padStart(2, "0")}</span>
+                    <span className="serif min-w-0 text-xl leading-tight">{meta.label}</span>
+                    <span className="kicker pt-1">{inLoop ? "Loop" : hasStarted(card.step, project) ? "Started" : "Open"}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        <footer className="mt-12 max-w-2xl text-sm leading-6 text-muted-foreground">
+          <p>
+            The tutor on this desk is built in, so your page stays on this device. After a Gemini key is added, asking the tutor sends the assignment, your notes, and the open page to Gemini. Nothing is saved on a server.
+          </p>
+          <p className="mt-4">
+            Step descriptions are adapted from the Purdue Online Writing Lab’s account of brainstorming, outlining, drafting, revising, editing, and polishing.
+          </p>
+          <p className="mt-2">
+            {WRITING_PROCESS_SOURCE.authors}. “{WRITING_PROCESS_SOURCE.title}.” <cite>{WRITING_PROCESS_SOURCE.site}</cite>, {WRITING_PROCESS_SOURCE.institution},{" "}
+            <a href={WRITING_PROCESS_SOURCE.url} className="underline underline-offset-4">
+              {WRITING_PROCESS_SOURCE.url.replace("https://", "")}
+            </a>
+            . Accessed {WRITING_PROCESS_SOURCE.accessed}.
+          </p>
+        </footer>
       </main>
-
-      <Dialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{confirm === "clear" ? "Clear this project?" : "Open the sample essay?"}</DialogTitle>
-            <DialogDescription>
-              {confirm === "clear"
-                ? "This removes the pages, sources, and AI use log stored in this browser."
-                : started
-                  ? "The sample replaces the project in this browser, including any pages you have started."
-                  : "The sample is a short essay about print, manuscript culture, and a citation that does not yet match a source."}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setConfirm(null)}>
-              Keep writing
-            </Button>
-            <Button
-              type="button"
-              onClick={() => {
-                if (confirm === "clear") replace(emptyProject());
-                if (confirm === "sample") replace(sampleProject());
-                setConfirm(null);
-              }}
-            >
-              {confirm === "clear" ? "Clear project" : "Load sample"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

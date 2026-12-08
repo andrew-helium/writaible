@@ -1,6 +1,10 @@
 const DEFAULT_MODEL = "gemini-2.5-flash";
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
 
+export function looksLikeGeminiKey(value: string) {
+  return /^[A-Za-z0-9._-]{20,200}$/.test(value);
+}
+
 export function geminiModel(value: string | undefined) {
   const model = (value ?? "").trim();
   if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(model)) return model;
