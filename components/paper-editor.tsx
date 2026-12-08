@@ -60,6 +60,36 @@ export function PaperEditor({
   const saved = useRef(value);
   const readOnly = !onChange;
   const [empty, setEmpty] = useState(!plainText(value).trim());
+  // The last selection inside this editor. Dropdowns and color pickers take focus
+  // when they open, so toolbar actions put this selection back before applying.
+  const lastRange = useRef<Range | null>(null);
+
+  useEffect(() => {
+    function track() {
+      const element = ref.current;
+      const selection = window.getSelection();
+      if (!element || !selection || selection.rangeCount === 0) return;
+      const range = selection.getRangeAt(0);
+      if (element.contains(range.commonAncestorContainer)) lastRange.current = range.cloneRange();
+    }
+    document.addEventListener("selectionchange", track);
+    return () => document.removeEventListener("selectionchange", track);
+  }, []);
+
+  function restoreSelection() {
+    const element = ref.current;
+    if (!element) return;
+    const selection = window.getSelection();
+    const current = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    const inside = current !== null && element.contains(current.commonAncestorContainer);
+    element.focus();
+    // A selection already in the editor is the one to use; only fall back to the saved one.
+    if (inside) return;
+    const range = lastRange.current;
+    if (!range || !selection || !element.contains(range.commonAncestorContainer)) return;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
 
   useEffect(() => {
     const element = ref.current;
@@ -96,7 +126,7 @@ export function PaperEditor({
   function run(command: string, commandValue?: string) {
     const element = ref.current;
     if (!element || readOnly) return;
-    element.focus();
+    restoreSelection();
     document.execCommand("styleWithCSS", false, "true");
     document.execCommand(command, false, commandValue);
     publish();
@@ -105,7 +135,7 @@ export function PaperEditor({
   function setFontSize(px: string) {
     const element = ref.current;
     if (!element || readOnly || !px) return;
-    element.focus();
+    restoreSelection();
     document.execCommand("styleWithCSS", false, "true");
     document.execCommand("fontSize", false, "7");
     element.querySelectorAll("font[size='7'], span").forEach((node) => {
@@ -121,9 +151,10 @@ export function PaperEditor({
 
   function setLineHeight(height: string) {
     const element = ref.current;
-    const selection = window.getSelection();
-    const anchor = selection?.anchorNode;
-    if (!element || !anchor || !element.contains(anchor) || !height) return;
+    if (!element || readOnly || !height) return;
+    restoreSelection();
+    const anchor = window.getSelection()?.anchorNode;
+    if (!anchor || !element.contains(anchor)) return;
     const start = anchor instanceof HTMLElement ? anchor : anchor.parentElement;
     const block = start?.closest("p, div, li, h1, h2, h3, blockquote, td, th");
     if (block instanceof HTMLElement && element.contains(block)) {
@@ -143,7 +174,7 @@ export function PaperEditor({
   function insertTable() {
     const element = ref.current;
     if (!element || readOnly) return;
-    element.focus();
+    restoreSelection();
     const cells = "<td><br></td><td><br></td><td><br></td>";
     const html = `<table><tbody><tr>${cells}</tr><tr>${cells}</tr><tr>${cells}</tr></tbody></table><p><br></p>`;
     document.execCommand("insertHTML", false, html);
@@ -170,19 +201,19 @@ export function PaperEditor({
           <button type="button" className="format-button" aria-label="Redo" onMouseDown={keepSelection} onClick={() => run("redo")}>
             <Redo2 aria-hidden="true" />
           </button>
-          <select className="format-select" aria-label="Font" defaultValue="" onMouseDown={keepSelection} onChange={(event) => { run("fontName", event.target.value); event.currentTarget.value = ""; }}>
+          <select className="format-select" aria-label="Font" defaultValue="" onChange={(event) => { run("fontName", event.target.value); event.currentTarget.value = ""; }}>
             <option value="" disabled>Font</option>
             {FONTS.map(([value, name]) => (
               <option key={name} value={value}>{name}</option>
             ))}
           </select>
-          <select className="format-select" aria-label="Font size" defaultValue="" onMouseDown={keepSelection} onChange={(event) => { setFontSize(event.target.value); event.currentTarget.value = ""; }}>
+          <select className="format-select" aria-label="Font size" defaultValue="" onChange={(event) => { setFontSize(event.target.value); event.currentTarget.value = ""; }}>
             <option value="" disabled>Size</option>
             {SIZES.map((size) => (
               <option key={size} value={size}>{size}</option>
             ))}
           </select>
-          <select className="format-select" aria-label="Style" defaultValue="" onMouseDown={keepSelection} onChange={(event) => { run("formatBlock", event.target.value); event.currentTarget.value = ""; }}>
+          <select className="format-select" aria-label="Style" defaultValue="" onChange={(event) => { run("formatBlock", event.target.value); event.currentTarget.value = ""; }}>
             <option value="" disabled>Style</option>
             <option value="<p>">Paragraph</option>
             <option value="<h1>">Heading 1</option>
@@ -204,11 +235,11 @@ export function PaperEditor({
           </button>
           <label className="format-color" title="Text color">
             <span className="sr-only">Text color</span>
-            <input type="color" aria-label="Text color" defaultValue="#1c2b24" onMouseDown={keepSelection} onChange={(event) => run("foreColor", event.target.value)} />
+            <input type="color" aria-label="Text color" defaultValue="#1c2b24" onChange={(event) => run("foreColor", event.target.value)} />
           </label>
           <label className="format-color" title="Highlight color">
             <span className="sr-only">Highlight color</span>
-            <input type="color" aria-label="Highlight color" defaultValue="#fff3a3" onMouseDown={keepSelection} onChange={(event) => run("hiliteColor", event.target.value)} />
+            <input type="color" aria-label="Highlight color" defaultValue="#fff3a3" onChange={(event) => run("hiliteColor", event.target.value)} />
           </label>
           <button type="button" className="format-button" aria-label="Superscript" onMouseDown={keepSelection} onClick={() => run("superscript")}>
             <Superscript aria-hidden="true" />
@@ -228,7 +259,7 @@ export function PaperEditor({
           <button type="button" className="format-button" aria-label="Justify" onMouseDown={keepSelection} onClick={() => run("justifyFull")}>
             <AlignJustify aria-hidden="true" />
           </button>
-          <select className="format-select" aria-label="Line spacing" defaultValue="" onMouseDown={keepSelection} onChange={(event) => { setLineHeight(event.target.value); event.currentTarget.value = ""; }}>
+          <select className="format-select" aria-label="Line spacing" defaultValue="" onChange={(event) => { setLineHeight(event.target.value); event.currentTarget.value = ""; }}>
             <option value="" disabled>Spacing</option>
             <option value="1">1.0</option>
             <option value="1.15">1.15</option>

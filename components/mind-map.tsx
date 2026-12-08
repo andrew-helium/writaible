@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useProject } from "@/components/project-provider";
 import { Button } from "@/components/ui/button";
 import { createId } from "@/lib/text";
@@ -11,6 +11,17 @@ export function MindMap({ onUseInDocument }: { onUseInDocument: (text: string) =
   const board = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<string | null>(project.mindNodes[0]?.id ?? null);
   const drag = useRef<{ id: string; dx: number; dy: number } | null>(null);
+  const pendingFocus = useRef<string | null>(null);
+
+  // Put the cursor in an idea right after it is added.
+  useEffect(() => {
+    if (!pendingFocus.current) return;
+    const field = document.getElementById(`mind-${pendingFocus.current}`);
+    if (field) {
+      field.focus();
+      pendingFocus.current = null;
+    }
+  }, [project.mindNodes]);
 
   function setNodes(recipe: (nodes: MindNode[]) => MindNode[]) {
     update((current) => ({ ...current, mindNodes: recipe(current.mindNodes) }));
@@ -19,15 +30,16 @@ export function MindMap({ onUseInDocument }: { onUseInDocument: (text: string) =
   function addNode(parentId: string | null) {
     const parent = project.mindNodes.find((node) => node.id === parentId);
     const id = createId("node");
-    const node: MindNode = {
-      id,
-      text: "",
-        x: parent ? parent.x + 200 : 48,
-        y: parent ? parent.y + 28 : 48,
-      parentId,
-    };
+    // Step down from the starting spot until no other idea is in the way.
+    const taken = (x: number, y: number) =>
+      project.mindNodes.some((other) => Math.abs(other.x - x) < 180 && Math.abs(other.y - y) < 105);
+    const x = parent ? parent.x + 200 : 48;
+    let y = parent ? parent.y : 48;
+    while (taken(x, y)) y += 110;
+    const node: MindNode = { id, text: "", x, y, parentId: parent ? parent.id : null };
     setNodes((nodes) => [...nodes, node]);
     setSelected(id);
+    pendingFocus.current = id;
   }
 
   function lines() {
@@ -53,7 +65,7 @@ export function MindMap({ onUseInDocument }: { onUseInDocument: (text: string) =
           variant="outline"
           size="sm"
           onClick={() => {
-            const linesOfText = project.mindNodes.map((node) => `- ${node.text.trim() || "Untitled idea"}`);
+            const linesOfText = project.mindNodes.filter((node) => node.text.trim()).map((node) => `- ${node.text.trim()}`);
             if (linesOfText.length) onUseInDocument(linesOfText.join("\n"));
           }}
         >

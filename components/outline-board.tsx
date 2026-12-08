@@ -144,7 +144,7 @@ export function OutlineBoard() {
             {project.archivedDrafts.map((item) => (
               <li key={`${item.id}-${item.archivedAt}`} className="rounded-xl border border-border p-3 text-sm">
                 <p className="font-medium">{item.title}</p>
-                <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{item.text}</p>
+                <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{plainText(item.text)}</p>
               </li>
             ))}
           </ul>

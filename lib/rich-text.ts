@@ -43,7 +43,24 @@ const STYLE_PROPS = new Set([
   "font-style",
   "text-decoration",
   "text-decoration-line",
+  "vertical-align",
+  "margin",
+  "margin-left",
+  "padding",
+  "padding-left",
+  "border",
 ]);
+
+// Values these properties may take. Superscript and subscript use vertical-align;
+// Increase indent uses margin, padding, and border on a blockquote.
+const STYLE_VALUES: Record<string, RegExp> = {
+  "vertical-align": /^(super|sub|baseline)$/i,
+  margin: /^(0|-?\d+(\.\d+)?(px|em|rem)?)(\s+(0|-?\d+(\.\d+)?(px|em|rem)?)){0,3}$/i,
+  "margin-left": /^(0|\d+(\.\d+)?(px|em|rem))$/i,
+  padding: /^(0|\d+(\.\d+)?(px|em|rem)?)(\s+(0|\d+(\.\d+)?(px|em|rem)?)){0,3}$/i,
+  "padding-left": /^(0|\d+(\.\d+)?(px|em|rem))$/i,
+  border: /^none$/i,
+};
 
 export function looksLikeHtml(value: string) {
   return /<\/?[a-z][^>]*>/i.test(value);
@@ -76,6 +93,7 @@ function filterStyle(style: string) {
       const raw = part.slice(splitAt + 1).trim();
       if (!STYLE_PROPS.has(prop) || !raw) return "";
       if (/url\(|expression\(|javascript:|<|>/i.test(raw)) return "";
+      if (STYLE_VALUES[prop] && !STYLE_VALUES[prop].test(raw)) return "";
       return `${prop}: ${raw}`;
     })
     .filter(Boolean)
@@ -109,6 +127,7 @@ export function sanitizeHtml(html: string) {
           el.removeAttribute(attr.name);
           continue;
         }
+        if (tag === "a" && name === "rel") continue;
         if (tag === "a" && name === "href") {
           const safe = safeHttpUrl(attr.value);
           if (!safe) el.removeAttribute(attr.name);
@@ -147,7 +166,7 @@ export function toEditorHtml(value: string) {
 }
 
 export function appendParagraph(htmlOrText: string, text: string) {
-  const addition = `<p>${escapeHtml(text)}</p>`;
+  const addition = `<p>${escapeHtml(text).replace(/\n/g, "<br>")}</p>`;
   if (!htmlOrText.trim()) return addition;
   if (looksLikeHtml(htmlOrText)) return `${htmlOrText}${addition}`;
   return toEditorHtml(`${htmlOrText.trim()}\n\n${text}`);
