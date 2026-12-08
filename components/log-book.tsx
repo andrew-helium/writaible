@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { buildDisclosure } from "@/lib/disclosure";
 import { joinedDraft } from "@/lib/project-data";
-import { STEP_META, STEPS, type Disposition, type LogEntry, type StepKey } from "@/lib/types";
+import { STEP_META, STEPS, tutorSourceLabel, type Disposition, type LogEntry, type StepKey } from "@/lib/types";
 import { createId, formatWhen } from "@/lib/text";
 
 function textNow(entry: LogEntry, project: ReturnType<typeof useProject>["project"]) {
@@ -87,7 +87,7 @@ export function LogBook() {
               {visible.map((entry) => (
                 <li key={entry.id} className="rounded-2xl border border-border bg-card/80 p-4">
                   <p className="kicker">
-                    {entry.source === "self" ? "Self-reported" : entry.source === "offline" ? "On-device prompt" : "Lovable AI"} · {STEP_META[entry.step].label}
+                    {tutorSourceLabel(entry.source)} · {STEP_META[entry.step].label}
                     {entry.sectionTitle && entry.sectionTitle !== STEP_META[entry.step].label ? ` · ${entry.sectionTitle}` : ""} · {formatWhen(entry.createdAt)}
                   </p>
                   <h2 className="serif mt-2 text-2xl">{entry.label || entry.tool || "Note"}</h2>

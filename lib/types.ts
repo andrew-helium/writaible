@@ -56,7 +56,14 @@ export interface MindNode {
 
 export type Disposition = "used" | "adapted" | "unused";
 
-export type TutorSource = "lovable" | "offline" | "self";
+export type TutorSource = "gemini" | "lovable" | "offline" | "self";
+
+export function tutorSourceLabel(source: TutorSource) {
+  if (source === "self") return "Self-reported";
+  if (source === "offline") return "On-device prompt";
+  if (source === "lovable") return "Lovable AI";
+  return "Gemini";
+}
 
 export interface LogEntry {
   id: string;

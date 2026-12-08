@@ -112,9 +112,10 @@ function logEntry(value: unknown): LogEntry | null {
   const step = STEPS.includes(raw.step as (typeof STEPS)[number])
     ? (raw.step as LogEntry["step"])
     : "brainstorm";
-  const sourceKind = raw.source === "lovable" || raw.source === "offline" || raw.source === "self"
-    ? raw.source
-    : "offline";
+  const sourceKind =
+    raw.source === "gemini" || raw.source === "lovable" || raw.source === "offline" || raw.source === "self"
+      ? raw.source
+      : "offline";
   return {
     id,
     createdAt: asString(raw.createdAt, new Date(0).toISOString()),

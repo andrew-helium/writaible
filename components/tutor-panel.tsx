@@ -11,7 +11,7 @@ import { createId, excerpt } from "@/lib/text";
 
 type TutorOk = {
   ok: true;
-  source: "lovable" | "offline";
+  source: "gemini" | "offline";
   notice: string;
   feedback: TutorFeedback;
 };
@@ -125,7 +125,7 @@ export function TutorPanel({
         sectionId,
         sectionTitle,
         source: body.source,
-        tool: body.source === "lovable" ? "Lovable AI" : "WritAIble on-device prompt",
+        tool: body.source === "gemini" ? "Gemini" : "WritAIble on-device prompt",
         purpose: request.trim() || HELP_CHIPS[step].find((chip) => chip.id === helpKind)?.label || "Feedback on the open page",
         studentRequest: request.trim(),
         draftExcerpt: excerpt(selection.trim() || draft, 400),
@@ -216,7 +216,7 @@ export function TutorPanel({
         {pending ? "Reading the page…" : "Ask the tutor"}
       </Button>
       <p className="mt-2 text-xs leading-5 text-muted-foreground">
-        This sends the assignment, your source notes, and the open page when the Lovable tutor is connected.
+        The built-in tutor answers on this device. After a Gemini key is added, this sends the assignment, your source notes, and the open page to Gemini.
       </p>
       {error ? (
         <div className="mt-3 rounded-xl border border-destructive/40 bg-destructive/5 p-3" role="alert">

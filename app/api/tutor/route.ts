@@ -1,4 +1,5 @@
 import { getIdentity } from "../../../cursor/identity";
+import { geminiEndpoint, geminiModel, geminiRequest, geminiResponseText } from "@/lib/gemini";
 import { offlineTutor, type TutorContext, type TutorFeedback } from "@/lib/offline-tutor";
 import { allowRate } from "@/lib/rate-limit";
 import { STEPS, type StepKey } from "@/lib/types";
@@ -6,8 +7,7 @@ import { clip } from "@/lib/text";
 import { parseModelJson, sanitizeFeedback, tutorMessages } from "@/lib/tutor-prompt";
 
 const NO_STORE = { "Cache-Control": "private, no-store" };
-const MODEL = process.env.LOVABLE_MODEL || "google/gemini-2.5-flash";
-const GATEWAY = "https://ai.gateway.lovable.dev/v1/chat/completions";
+const MODEL = geminiModel(process.env.GEMINI_MODEL);
 
 function json(body: unknown, status = 200) {
   return Response.json(body, { status, headers: NO_STORE });
@@ -60,46 +60,23 @@ function readContext(body: unknown): TutorContext | null {
   };
 }
 
-function messageText(payload: unknown) {
-  if (!payload || typeof payload !== "object") return "";
-  const content = (payload as { choices?: { message?: { content?: unknown } }[] }).choices?.[0]?.message
-    ?.content;
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .map((part) => {
-      if (typeof part === "string") return part;
-      if (part && typeof part === "object" && "text" in part && typeof part.text === "string") return part.text;
-      return "";
-    })
-    .join("");
-}
-
-async function lovableTutor(ctx: TutorContext, apiKey: string): Promise<TutorFeedback | "busy" | "credits" | "failed"> {
+async function geminiTutor(ctx: TutorContext, apiKey: string): Promise<TutorFeedback | "busy" | "refused" | "failed"> {
   const messages = tutorMessages(ctx);
   try {
-    const response = await fetch(GATEWAY, {
+    const response = await fetch(geminiEndpoint(MODEL), {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        "x-goog-api-key": apiKey,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        model: MODEL,
-        temperature: 0.4,
-        max_tokens: 700,
-        messages: [
-          { role: "system", content: messages.system },
-          { role: "user", content: messages.user },
-        ],
-      }),
+      body: JSON.stringify(geminiRequest(messages.system, messages.user)),
       signal: AbortSignal.timeout(25000),
     });
-    if (response.status === 429) return "busy";
-    if (response.status === 402) return "credits";
+    if (response.status === 429 || response.status === 503) return "busy";
+    if (response.status === 401 || response.status === 403) return "refused";
     if (!response.ok) return "failed";
     const payload: unknown = await response.json();
-    const feedback = sanitizeFeedback(parseModelJson(messageText(payload)), ctx.draft);
+    const feedback = sanitizeFeedback(parseModelJson(geminiResponseText(payload)), ctx.draft);
     return feedback ?? "failed";
   } catch {
     return "failed";
@@ -136,7 +113,7 @@ export async function POST(request: Request) {
     return json({ ok: false, error: "The tutor needs a writing step. Your draft is unchanged.", retry: true }, 400);
   }
 
-  const apiKey = process.env.LOVABLE_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     if (!allowRate("offline", 80, 10 * 60 * 1000)) {
       return json({ ok: false, error: "The tutor is busy. Wait a moment and try again. Your draft is unchanged.", retry: true }, 429);
@@ -144,8 +121,7 @@ export async function POST(request: Request) {
     return json({
       ok: true,
       source: "offline",
-      notice:
-        "This is an on-device prompt. The Lovable tutor is not connected, so this page was not sent to a model. The note is still saved in your AI use log.",
+      notice: "Built-in tutor. This page stayed on this device, and the note is saved in your AI use log.",
       feedback: offlineTutor(ctx),
     });
   }
@@ -158,25 +134,24 @@ export async function POST(request: Request) {
     return json({
       ok: true,
       source: "offline",
-      notice:
-        "This is an on-device prompt. The connected tutor runs for a signed-in session, and this one is not. Nothing was sent to a model.",
+      notice: "Built-in tutor. Gemini answers a signed-in session, and this one is not. This page stayed on this device.",
       feedback: offlineTutor(ctx),
     });
   }
 
-  if (!allowRate(`lovable:${identity.sub}`, 12, 10 * 60 * 1000) || !allowRate("lovable-all", 40, 10 * 60 * 1000)) {
+  if (!allowRate(`gemini:${identity.sub}`, 12, 10 * 60 * 1000) || !allowRate("gemini-all", 40, 10 * 60 * 1000)) {
     return json({ ok: false, error: "The tutor is busy. Wait a moment and try again. Your draft is unchanged.", retry: true }, 429);
   }
 
-  const result = await lovableTutor(ctx, apiKey);
+  const result = await geminiTutor(ctx, apiKey);
   if (result === "busy") {
-    return json({ ok: false, error: "The tutor is busy. Your draft is unchanged.", retry: true }, 429);
+    return json({ ok: false, error: "Gemini is busy. Your draft is unchanged.", retry: true }, 429);
   }
-  if (result === "credits") {
-    return json({ ok: false, error: "The tutor has no credits left. Your draft is unchanged.", retry: true }, 402);
+  if (result === "refused") {
+    return json({ ok: false, error: "Gemini refused the key. Your draft is unchanged.", retry: true }, 502);
   }
   if (result === "failed") {
-    return json({ ok: false, error: "The tutor didn’t respond. Your draft is unchanged.", retry: true }, 502);
+    return json({ ok: false, error: "Gemini didn’t respond. Your draft is unchanged.", retry: true }, 502);
   }
-  return json({ ok: true, source: "lovable", notice: "", feedback: result });
+  return json({ ok: true, source: "gemini", notice: "", feedback: result });
 }

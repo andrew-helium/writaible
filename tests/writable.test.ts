@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { findCitations, formatReference, matchingSource, missingFields, parseBibTeX, parseRIS } from "../lib/citations";
 import { buildDisclosure } from "../lib/disclosure";
+import { geminiEndpoint, geminiModel, geminiResponseText } from "../lib/gemini";
 import { offlineTutor } from "../lib/offline-tutor";
 import { emptyProject, sampleProject } from "../lib/project-data";
 import { highlightHtml } from "../lib/text";
@@ -186,5 +187,80 @@ describe("disclosure", () => {
     assert.equal(text.includes("secret excerpt"), false);
     assert.equal(text.includes("secret response"), false);
     assert.equal(text.includes("before"), false);
+  });
+
+  it("labels a Gemini note and keeps an older Lovable note distinct", () => {
+    const project = emptyProject();
+    const gemini: LogEntry = {
+      ...blankEntry("log_gemini"),
+      source: "gemini",
+      tool: "Gemini",
+      response: "Which outcome matters more?",
+    };
+    const older: LogEntry = {
+      ...blankEntry("log_lovable"),
+      source: "lovable",
+      tool: "Lovable AI",
+      response: "An older note.",
+    };
+    const text = buildDisclosure(project, [gemini, older]);
+    assert.match(text, /Label: Gemini/);
+    assert.match(text, /Label: Lovable AI/);
+    assert.match(text, /Google’s Gemini API/);
+  });
+});
+
+function blankEntry(id: string): LogEntry {
+  return {
+    id,
+    createdAt: "2026-03-02T15:00:00.000Z",
+    step: "brainstorm",
+    sectionId: "",
+    sectionTitle: "",
+    source: "offline",
+    tool: "",
+    purpose: "",
+    studentRequest: "",
+    draftExcerpt: "",
+    quotedPhrase: "",
+    response: "",
+    why: "",
+    nextAction: "",
+    label: "Note",
+    disposition: null,
+    changeNote: "",
+    beforeText: "",
+    afterText: "",
+    included: true,
+    includeExcerpt: false,
+    includeResponse: true,
+    includeNote: false,
+    includeRevision: false,
+  };
+}
+
+describe("gemini", () => {
+  it("keeps the model id inside the generateContent path", () => {
+    assert.equal(geminiModel(undefined), "gemini-2.5-flash");
+    assert.equal(geminiModel("gemini-2.5-pro"), "gemini-2.5-pro");
+    assert.equal(geminiModel("../other"), "gemini-2.5-flash");
+    assert.equal(
+      geminiEndpoint("gemini-2.5-flash"),
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+    );
+  });
+
+  it("reads the answer text and skips a thought part", () => {
+    const text = geminiResponseText({
+      candidates: [
+        {
+          content: {
+            parts: [{ thought: true, text: "planning" }, { text: '{"feedback":"Ask which outcome matters."}' }],
+          },
+        },
+      ],
+    });
+    assert.equal(text, '{"feedback":"Ask which outcome matters."}');
+    assert.equal(geminiResponseText({}), "");
   });
 });

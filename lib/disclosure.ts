@@ -5,7 +5,8 @@ import { formatWhen } from "@/lib/text";
 function toolLabel(entry: LogEntry) {
   if (entry.source === "self") return entry.tool || "Unnamed tool";
   if (entry.source === "offline") return "WritAIble on-device prompt";
-  return entry.tool || "Lovable AI";
+  if (entry.source === "lovable") return entry.tool || "Lovable AI";
+  return entry.tool || "Gemini";
 }
 
 export function buildDisclosure(project: Project, entries: LogEntry[]) {
@@ -14,7 +15,7 @@ export function buildDisclosure(project: Project, entries: LogEntry[]) {
   const lines = [
     `AI use disclosure — ${title}`,
     "",
-    "I used the following assistance while working on this project. Entries marked self-reported were added by me for tools I used outside WritAIble. On-device prompts were generated in the app and were not sent to an external model.",
+    "I used the following assistance while working on this project. Entries marked self-reported were added by me for tools I used outside WritAIble. On-device prompts were generated in the app and stayed on this device. Entries marked Gemini were questions and page excerpts sent to Google’s Gemini API.",
     "",
   ];
   if (chosen.length === 0) {
@@ -28,6 +29,8 @@ export function buildDisclosure(project: Project, entries: LogEntry[]) {
     lines.push(`   When: ${formatWhen(entry.createdAt)}`);
     if (entry.source === "self") lines.push("   Label: Self-reported");
     else if (entry.source === "offline") lines.push("   Label: On-device prompt");
+    else if (entry.source === "gemini") lines.push("   Label: Gemini");
+    else if (entry.source === "lovable") lines.push("   Label: Lovable AI");
     lines.push(`   Tool: ${toolLabel(entry)}`);
     if (entry.purpose.trim()) lines.push(`   Purpose: ${entry.purpose.trim()}`);
     if (entry.includeExcerpt) {

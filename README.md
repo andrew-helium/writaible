@@ -17,11 +17,11 @@ Open the address the dev server prints. `npm test` checks citations, the workflo
 
 ## The tutor
 
-The app calls [Lovable AI](https://ai.gateway.lovable.dev) from the server when `LOVABLE_API_KEY` is set. The key stays on the server.
+With no key set, the tutor is built in. It quotes the open page and asks a next question. That page stays on this device, and the AI use log labels the note as an on-device prompt.
 
-Without that key, or without a signed-in session on the published app, the tutor answers with an on-device prompt. The page is not sent to a model. Those notes are labeled in the AI use log. If a connected request fails, the draft stays as you left it and you can try again.
+When `GEMINI_API_KEY` is set, the server calls Google’s Gemini API (`gemini-2.5-flash`, or `GEMINI_MODEL` if you set one). The key stays on the server and is sent in the `x-goog-api-key` header. A failed or refused call leaves the draft as you left it, and you can try again.
 
-The published app uses the connected tutor only for a signed-in viewer. Choose a private or team link if you want that path. A public link keeps the on-device prompts.
+On the published app, Gemini runs for a signed-in viewer. Choose a private or team link if you want that path. A public link keeps the built-in tutor.
 
 ## What is saved
 

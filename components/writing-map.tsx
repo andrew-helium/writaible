@@ -289,7 +289,7 @@ export function WritingMap() {
         ) : null}
 
         <p className="mt-10 max-w-2xl text-sm leading-6 text-muted-foreground">
-          Asking the tutor sends the assignment, your notes, and the open page to the model when Lovable is connected. Until then, the tutor stays on this device. Nothing is saved on a server.
+          The tutor on this desk is built in, so your page stays on this device. After a Gemini key is added, asking the tutor sends the assignment, your notes, and the open page to Gemini. Nothing is saved on a server.
         </p>
       </main>
 
