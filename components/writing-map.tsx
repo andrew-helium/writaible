@@ -230,9 +230,6 @@ export function WritingMap() {
 
         <footer className="mt-12 max-w-2xl text-sm leading-6 text-muted-foreground">
           <p>
-            The tutor on this desk is built in, so your page stays on this device. After a Gemini key is added, asking the tutor sends the assignment, your notes, and the open page to Gemini. Nothing is saved on a server.
-          </p>
-          <p className="mt-4">
             Step descriptions are adapted from the Purdue Online Writing Lab’s account of brainstorming, outlining, drafting, revising, editing, and polishing.
           </p>
           <p className="mt-2">

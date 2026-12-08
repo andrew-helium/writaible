@@ -396,7 +396,7 @@ function format(ctx: TutorContext): TutorFeedback {
     return {
       label: "Details still open",
       quotedPhrase: phrase,
-      feedback: `For ${ctx.style}, this source is not ready to cite. ${missing} Those blanks should stay blank until you confirm them. A guess in a reference list is a false trail.`,
+      feedback: `For ${ctx.style}, this source is not ready to cite. ${missing.replace(/[.\s]*$/, ".")} Those blanks should stay blank until you confirm them. A guess in a reference list is a false trail.`,
       why: "Author, date, title, and location are what a reader uses to find the work. Extra punctuation will not repair a missing one.",
       nextAction: "Confirm one missing field from the source itself, or write “unknown” in your notes so you remember it is open.",
     };

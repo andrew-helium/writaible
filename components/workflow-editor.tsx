@@ -93,7 +93,7 @@ export function WorkflowEditor({ active }: { active: boolean }) {
       <p className="mt-2 text-sm leading-6 text-muted-foreground">
         {customized
           ? "This project uses your order."
-          : "Suggested order, following the Purdue OWL stages: brainstorm, outline, draft, revise, then polish. Research stays with the early steps."}
+          : "Suggested order, following the Purdue OWL stages: brainstorm, outline, draft, revise, then polish."}
         {loop
           ? loop.times === null
             ? " A loop runs until you stop it."
