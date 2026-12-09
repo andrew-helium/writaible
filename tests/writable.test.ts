@@ -35,11 +35,28 @@ import {
   wearItem,
 } from "../lib/companion";
 import { plainText } from "../lib/rich-text";
+import {
+  AUTO_GAP_MS,
+  REVISION_BUDGET,
+  REVISION_LIMIT,
+  autoVersion,
+  changeSummary,
+  diffWords,
+  hasUnsavedChanges,
+  normalizeRevisions,
+  removeVersion,
+  restorePlan,
+  restoreVersion,
+  saveVersion,
+  setVersionNote,
+  versionChanges,
+} from "../lib/revisions";
 import { offlineStructure, sanitizeStructure, structureMessages } from "../lib/structure";
 import { highlightHtml, locatePhrase } from "../lib/text";
 import { TUTOR_SCHEMA, parseModelJson, sanitizeFeedback, sanitizePoints, tutorMessages } from "../lib/tutor-prompt";
-import { allowanceInstructions, showOffloadingWarning, tutorDecision } from "../lib/tutor-allowance";
-import { DEFAULT_TUTOR_ALLOWANCE } from "../lib/types";
+import { logLine } from "../lib/use-log";
+import { allowanceInstructions, showOffloadingWarning, tutorDecision, unansweredTitle } from "../lib/tutor-allowance";
+import { DEFAULT_TUTOR_ALLOWANCE, HELP_CHIPS, TUTOR_FUNCTIONS } from "../lib/types";
 import type { LogEntry, SourceRecord } from "../lib/types";
 import { addRepeat, addWorkflowCard, cleanRepeats, defaultWorkflow, moveCard, moveToken, moveTokenTo, orderedSteps, reconcileOrder, repeatMarks, repeatRoom, settleRepeats, suggestedTokens, workflowCards } from "../lib/workflow";
 
@@ -58,7 +75,6 @@ const baseContext = {
   outline: [],
   style: "MLA",
   revisionPriority: "",
-  revisionPass: "argument" as const,
   sectionTitle: "",
   unmatchedCitations: [],
   missingCitationNotes: [],
@@ -318,15 +334,25 @@ describe("tutor allowance", () => {
     assert.deepEqual(normalizeProject({}).tutorAllowance, DEFAULT_TUTOR_ALLOWANCE);
     assert.equal(showOffloadingWarning(DEFAULT_TUTOR_ALLOWANCE), false);
     assert.equal(showOffloadingWarning({ ...DEFAULT_TUTOR_ALLOWANCE, reasoning: true }), true);
-    assert.match(allowanceInstructions(DEFAULT_TUTOR_ALLOWANCE), /Reasoning is not allowed/);
+    assert.match(allowanceInstructions(DEFAULT_TUTOR_ALLOWANCE), /Reasoning suggestions are not allowed/);
     const denied = tutorDecision(DEFAULT_TUTOR_ALLOWANCE, [], "structural");
     assert.equal(denied.accepted, false);
-    assert.match(denied.reason, /Structure is not allowed/);
-    assert.match(denied.reason, /Allowed: Surface/);
-    assert.match(denied.reason, /Not allowed: Structure, Idea, Reasoning/);
+    assert.match(denied.reason, /It needs Structural suggestions \(outlines, sequencing, and global organization\), and Structural suggestions are not allowed/);
+    assert.match(denied.reason, /Allowed: Surface suggestions\./);
+    assert.match(denied.reason, /Not allowed: Structural suggestions, Idea suggestions, Reasoning suggestions\./);
     const lifted = tutorDecision(DEFAULT_TUTOR_ALLOWANCE, ["structural"], "structural");
     assert.equal(lifted.accepted, true);
     assert.match(lifted.reason, /restriction is lifted/);
+    assert.match(denied.reason, /^I am not allowed to answer this question\. /);
+    assert.match(lifted.reason, /^Yes, I am allowed to answer this question\. .*you chose to see the answer anyway/);
+    // A reply the tutor holds back is titled like any other, by the help that was asked for.
+    assert.equal(unansweredTitle("brainstorm", "compare"), HELP_CHIPS.brainstorm.find((chip) => chip.id === "compare")?.label);
+    assert.equal(unansweredTitle("brainstorm", ""), "Your question");
+    // A lifted function is named apart from the ones still off.
+    assert.match(lifted.reason, /Allowed: Surface suggestions\. Lifted by you: Structural suggestions\. Not allowed: Idea suggestions, Reasoning suggestions\./);
+    const allowed = tutorDecision(DEFAULT_TUTOR_ALLOWANCE, [], "surface");
+    assert.match(allowed.reason, /^Yes, I am allowed to answer this question\. It needs Surface suggestions \(grammar, vocabulary, and local expression\), and Surface suggestions are allowed\./);
+    assert.deepEqual(TUTOR_FUNCTIONS.map((item) => item.label), ["Surface suggestions", "Structural suggestions", "Idea suggestions", "Reasoning suggestions"]);
     const open = allowanceInstructions({ surface: true, structural: true, idea: true, reasoning: true });
     assert.match(open, /none of those areas is restricted/);
     const messages = tutorMessages({ ...baseContext, step: "draft", writerNotes: [{ text: "Decided: Trust stays local.", disposition: "used" }] });
@@ -396,6 +422,56 @@ describe("disclosure", () => {
     assert.match(text, /Label: Gemini/);
     assert.match(text, /Label: Lovable AI/);
     assert.match(text, /Google’s Gemini API/);
+  });
+});
+
+describe("short AI use log", () => {
+  it("gives the step, the day and time, and what the writer asked and noted", () => {
+    const line = logLine({
+      ...blankEntry("log_a"),
+      createdAt: "2026-03-02T15:05:00.000Z",
+      step: "draft",
+      sectionTitle: "Counterargument",
+      source: "gemini",
+      studentRequest: " Is my evidence enough? ",
+      ruling: "Yes, I am allowed to answer this question.",
+      rulingAccepted: true,
+      disposition: "adapted",
+      changeNote: " Added the bus cost figure. ",
+    });
+    assert.equal(line.step, "Rough draft · Counterargument");
+    assert.equal(line.when, "Mar 2, 2026, 10:05 AM ET");
+    assert.equal(line.tool, "Gemini");
+    assert.equal(line.asked, "Is my evidence enough?");
+    assert.equal(line.outcome, "answered");
+    assert.equal(line.outcomeLabel, "Tutor answered");
+    assert.equal(line.choice, "");
+    assert.equal(line.marked, "Adapted");
+    assert.equal(line.note, "Added the bus cost figure.");
+  });
+
+  it("says when the tutor did not answer, and what the writer chose then", () => {
+    const held = { ...blankEntry("log_b"), step: "brainstorm" as const, source: "offline" as const, purpose: "Compare my ideas", ruling: "I am not allowed to answer this question.", rulingAccepted: false };
+    const open = logLine(held);
+    assert.equal(open.step, "Brainstorm");
+    assert.equal(open.asked, "Compare my ideas");
+    assert.equal(open.outcome, "held");
+    assert.equal(open.outcomeLabel, "Tutor did not answer");
+    assert.equal(open.choice, "");
+    assert.equal(open.tool, "");
+    assert.equal(logLine({ ...held, rulingVerdict: "false" }).choice, "You chose to see the answer anyway.");
+    assert.equal(logLine({ ...held, rulingVerdict: "true" }).choice, "You chose not to see an answer.");
+    // An entry saved before the tutor explained itself counts as answered.
+    assert.equal(logLine({ ...held, ruling: "" }).outcome, "answered");
+  });
+
+  it("labels an entry the writer reported about another tool", () => {
+    const line = logLine({ ...blankEntry("log_c"), source: "self", tool: "A campus chatbot", purpose: "Search terms", disposition: "unused" });
+    assert.equal(line.outcome, "self");
+    assert.equal(line.outcomeLabel, "Self-reported");
+    assert.equal(line.tool, "A campus chatbot");
+    assert.equal(line.asked, "Search terms");
+    assert.equal(line.marked, "Didn’t use");
   });
 });
 
@@ -709,23 +785,48 @@ describe("workspace cards", () => {
     );
   const withTwo = () => addReference(addReference(defaultLayout(false), "a", "brainstorm"), "b", "outline");
 
+  it("starts, and resets, with the page and one reference card and nothing else", () => {
+    for (const roomy of [true, false]) {
+      const start = defaultLayout(roomy);
+      assert.equal(placed(start), "paper | shelf+refer:first+tutor");
+      everyCardOnce(start);
+      assert.equal(isCardShown(start, "paper"), true);
+      assert.equal(isCardShown(start, "refer:first"), true);
+      assert.equal(isCardShown(start, "tutor"), false);
+      assert.equal(isCardShown(start, "companion"), false);
+      // The shelf only has a card on the research and format steps, where it stays out.
+      assert.equal(isCardShown(start, "shelf"), true);
+      // It survives being saved and read back.
+      assert.deepEqual(normalizeLayout(JSON.parse(JSON.stringify(start)), defaultLayout(!roomy)), start);
+    }
+    // With no page chosen, the reference shows the earliest page that is not the open one.
+    const sources = referenceSources(emptyProject());
+    const first = defaultLayout(true).refs[0];
+    assert.equal(resolveReference(first.token, sources, "brainstorm")?.token, "research");
+    assert.equal(resolveReference(first.token, sources, "outline")?.token, "brainstorm");
+    // The tutor opens under the reference, and the companion under the tutor.
+    const all = showCard(showCard(defaultLayout(true), "tutor", true), "companion", true);
+    assert.equal(placed(all), "paper | shelf+refer:first+tutor+companion");
+    assert.deepEqual(all.hidden, []);
+  });
+
   it("moves a card within, between, and into new columns without losing or doubling one", () => {
     const start = withTwo();
-    assert.equal(placed(start), "paper | shelf+tutor+refer:a+refer:b");
+    assert.equal(placed(start), "paper | shelf+refer:first+tutor+refer:a+refer:b");
 
     const above = moveDeskCard(start, "refer:b", { kind: "card", columnId: "col-2", before: "shelf" });
-    assert.equal(placed(above), "paper | refer:b+shelf+tutor+refer:a");
+    assert.equal(placed(above), "paper | refer:b+shelf+refer:first+tutor+refer:a");
 
     const under = moveDeskCard(start, "tutor", { kind: "card", columnId: "col-1", before: null });
-    assert.equal(placed(under), "paper+tutor | shelf+refer:a+refer:b");
+    assert.equal(placed(under), "paper+tutor | shelf+refer:first+refer:a+refer:b");
 
     const left = moveDeskCard(start, "refer:a", { kind: "column", before: "col-1" });
-    assert.equal(placed(left), "refer:a | paper | shelf+tutor+refer:b");
+    assert.equal(placed(left), "refer:a | paper | shelf+refer:first+tutor+refer:b");
     assert.equal(new Set(left.columns.map((column) => column.id)).size, 3);
 
     // A column emptied by a move is removed.
     const merged = moveDeskCard(left, "refer:a", { kind: "card", columnId: "col-1", before: "paper" });
-    assert.equal(placed(merged), "refer:a+paper | shelf+tutor+refer:b");
+    assert.equal(placed(merged), "refer:a+paper | shelf+refer:first+tutor+refer:b");
 
     for (const layout of [above, under, left, merged]) everyCardOnce(layout);
     assert.equal(moveDeskCard(start, "tutor", { kind: "card", columnId: "missing", before: null }), start);
@@ -735,22 +836,26 @@ describe("workspace cards", () => {
   it("opens several reference cards, up to a limit, and removes one cleanly", () => {
     let layout = withTwo();
     assert.deepEqual(layout.refs, [
+      { id: "first", token: "" },
       { id: "a", token: "brainstorm" },
       { id: "b", token: "outline" },
     ]);
     assert.equal(addReference(layout, "a", "research"), layout);
-    assert.deepEqual(setReferenceToken(layout, "b", "research").refs[1], { id: "b", token: "research" });
+    assert.deepEqual(setReferenceToken(layout, "b", "research").refs[2], { id: "b", token: "research" });
 
     layout = setCardHeight(moveDeskCard(layout, "refer:a", { kind: "column", before: null }), "refer:a", 300);
-    assert.equal(placed(layout), "paper | shelf+tutor+refer:b | refer:a");
+    assert.equal(placed(layout), "paper | shelf+refer:first+tutor+refer:b | refer:a");
     const closed = removeReference(layout, "a");
-    assert.equal(placed(closed), "paper | shelf+tutor+refer:b");
+    assert.equal(placed(closed), "paper | shelf+refer:first+tutor+refer:b");
     assert.deepEqual(closed.heights, {});
-    assert.deepEqual(closed.refs, [{ id: "b", token: "outline" }]);
+    assert.deepEqual(closed.refs, [
+      { id: "first", token: "" },
+      { id: "b", token: "outline" },
+    ]);
     assert.equal(removeReference(closed, "a"), closed);
     everyCardOnce(closed);
 
-    for (const id of ["c", "d", "e", "f", "g", "h"]) layout = addReference(layout, id, "draft");
+    for (const id of ["c", "d", "e", "f", "g"]) layout = addReference(layout, id, "draft");
     assert.equal(layout.refs.length, 6);
     everyCardOnce(layout);
     assert.equal(referenceId(referenceCard("x_1")), "x_1");
@@ -759,14 +864,14 @@ describe("workspace cards", () => {
 
   it("never makes more than six columns", () => {
     let layout = defaultLayout(true);
-    for (const id of ["a", "b", "c", "d"]) {
+    for (const id of ["a", "b", "c", "d", "e"]) {
       layout = moveDeskCard(addReference(layout, id, "draft"), `refer:${id}`, { kind: "column", before: null });
     }
     assert.equal(layout.columns.length, 6);
-    assert.equal(placed(layout), "paper | shelf | tutor | refer:a | refer:b | refer:c+refer:d");
+    assert.equal(placed(layout), "paper | shelf+refer:first+tutor | refer:a | refer:b | refer:c | refer:d+refer:e");
     // A seventh column is refused, but a card alone in its column can still move to a new place.
-    assert.equal(moveDeskCard(layout, "refer:c", { kind: "column", before: "col-1" }), layout);
-    assert.equal(placed(moveDeskCard(layout, "refer:a", { kind: "column", before: "col-1" })), "refer:a | paper | shelf | tutor | refer:b | refer:c+refer:d");
+    assert.equal(moveDeskCard(layout, "refer:d", { kind: "column", before: "col-1" }), layout);
+    assert.equal(placed(moveDeskCard(layout, "refer:a", { kind: "column", before: "col-1" })), "refer:a | paper | shelf+refer:first+tutor | refer:b | refer:c | refer:d+refer:e");
   });
 
   it("resizes neighboring columns while keeping a minimum width and the total", () => {
@@ -784,8 +889,9 @@ describe("workspace cards", () => {
     assert.equal(setCardHeight(start, "tutor", 20).heights.tutor, 140);
     assert.equal(setCardHeight(start, "refer:a", 333.4).heights["refer:a"], 333);
     assert.deepEqual(setCardHeight(setCardHeight(start, "tutor", 300), "tutor", null).heights, {});
-    assert.deepEqual(showCard(start, "tutor", false).hidden, ["tutor"]);
-    assert.deepEqual(showCard(showCard(start, "tutor", false), "tutor", true).hidden, []);
+    assert.deepEqual(showCard(start, "tutor", true).hidden, []);
+    assert.deepEqual(showCard(showCard(start, "tutor", true), "tutor", false).hidden, ["tutor"]);
+    assert.deepEqual(showCard(start, "shelf", false).hidden, ["tutor", "shelf"]);
     assert.equal(showCard(start, "paper", false), start);
     assert.equal(showCard(start, "refer:a", false), start);
   });
@@ -793,23 +899,22 @@ describe("workspace cards", () => {
   it("keeps the writing companion off the workspace until it is added", () => {
     const start = defaultLayout(false);
     assert.equal(isCardShown(start, "companion"), false);
-    assert.equal(isCardShown(start, "tutor"), true);
     const added = showCard(start, "companion", true);
-    assert.equal(placed(added), "paper | shelf+tutor+companion");
+    assert.equal(placed(added), "paper | shelf+refer:first+tutor+companion");
     assert.equal(isCardShown(added, "companion"), true);
-    assert.equal(placed(showCard(added, "companion", true)), "paper | shelf+tutor+companion");
+    assert.equal(placed(showCard(added, "companion", true)), "paper | shelf+refer:first+tutor+companion");
 
     // Closing keeps its place, so it comes back where the writer left it.
     const moved = moveDeskCard(added, "companion", { kind: "column", before: "col-1" });
     const closed = showCard(moved, "companion", false);
     assert.equal(isCardShown(closed, "companion"), false);
-    assert.equal(placed(showCard(closed, "companion", true)), "companion | paper | shelf+tutor");
+    assert.equal(placed(showCard(closed, "companion", true)), "companion | paper | shelf+refer:first+tutor");
 
     // A saved layout without it stays without it, and one with it keeps it.
-    assert.equal(placed(normalizeLayout(JSON.parse(JSON.stringify(start)), start)), "paper | shelf+tutor");
+    assert.equal(placed(normalizeLayout(JSON.parse(JSON.stringify(start)), start)), "paper | shelf+refer:first+tutor");
     const reloaded = normalizeLayout(JSON.parse(JSON.stringify(closed)), start);
-    assert.equal(placed(reloaded), "companion | paper | shelf+tutor");
-    assert.deepEqual(reloaded.hidden, ["companion"]);
+    assert.equal(placed(reloaded), "companion | paper | shelf+refer:first+tutor");
+    assert.deepEqual(reloaded.hidden, ["tutor", "companion"]);
   });
 
   it("repairs a saved layout that is damaged or out of date", () => {
@@ -1042,8 +1147,8 @@ describe("places the tutor points at", () => {
     });
     assert.match(messages.user, /What this writing is for: An op-ed for the school paper\./);
     assert.match(messages.user, /What the writer wants help on: Persuading the school board\./);
-    assert.match(messages.system, /Reasoning is not allowed/);
-    assert.match(messages.system, /Surface is allowed/);
+    assert.match(messages.system, /Reasoning suggestions are not allowed/);
+    assert.match(messages.system, /Surface suggestions are allowed/);
     assert.match(messages.system, /points is a list of up to four places/);
     assert.match(messages.system, /Point only at a problem that an allowed function covers/);
     assert.deepEqual(TUTOR_SCHEMA.required.includes("points"), true);
@@ -1211,3 +1316,219 @@ describe("writing companion", () => {
   });
 });
 
+
+describe("edit history", () => {
+  const T0 = "2026-03-01T12:00:00.000Z";
+  const later = (ms: number) => new Date(new Date(T0).getTime() + ms).toISOString();
+  const draft = (intro: string, body: string) => ({
+    ...emptyProject(),
+    sections: [
+      { id: "a", title: "Intro", note: "" },
+      { id: "b", title: "Body", note: "" },
+    ],
+    drafts: { a: intro, b: body },
+    revisionPriority: "Tighten the claim.",
+  });
+
+  it("marks what was added and removed, word by word and in reading order", () => {
+    assert.deepEqual(diffWords("The quick brown fox jumps.\n\nSecond stays.", "The quick red fox leaps high.\n\nSecond stays."), [
+      { kind: "same", text: "The quick " },
+      { kind: "removed", text: "brown" },
+      { kind: "added", text: "red" },
+      { kind: "same", text: " fox " },
+      { kind: "removed", text: "jumps" },
+      { kind: "added", text: "leaps high" },
+      { kind: "same", text: ".\n\nSecond stays." },
+    ]);
+    // A reworded phrase reads as one removal and one addition, and punctuation stays put.
+    assert.deepEqual(diffWords("See the brown fox, there.", "See the red cat, there."), [
+      { kind: "same", text: "See the " },
+      { kind: "removed", text: "brown fox" },
+      { kind: "added", text: "red cat" },
+      { kind: "same", text: ", there." },
+    ]);
+    assert.deepEqual(diffWords("It is important.", "It is important. Really."), [
+      { kind: "same", text: "It is important." },
+      { kind: "added", text: " Really." },
+    ]);
+    assert.deepEqual(diffWords("", "new text"), [{ kind: "added", text: "new text" }]);
+    assert.deepEqual(diffWords("old", ""), [{ kind: "removed", text: "old" }]);
+    assert.deepEqual(diffWords("same", "same"), [{ kind: "same", text: "same" }]);
+    assert.deepEqual(diffWords("", ""), []);
+    // Putting the parts back together gives each side exactly.
+    const before = "One two three four five six.";
+    const after = "Zero one two four FIVE six seven.";
+    const parts = diffWords(before, after);
+    assert.equal(parts.filter((part) => part.kind !== "added").map((part) => part.text).join(""), before);
+    assert.equal(parts.filter((part) => part.kind !== "removed").map((part) => part.text).join(""), after);
+  });
+
+  it("saves a version with the revision priority as its note, and only when the draft changed", () => {
+    const start = draft("<p>First try.</p>", "Body text.");
+    assert.equal(hasUnsavedChanges(start), true);
+    const saved = saveVersion(start, "saved", T0, "v1");
+    assert.equal(saved.revisions.length, 1);
+    assert.deepEqual(saved.revisions[0], {
+      id: "v1",
+      savedAt: T0,
+      kind: "saved",
+      note: "Tighten the claim.",
+      sections: [
+        { id: "a", title: "Intro", text: "<p>First try.</p>" },
+        { id: "b", title: "Body", text: "Body text." },
+      ],
+    });
+    assert.equal(hasUnsavedChanges(saved), false);
+    assert.equal(saveVersion(saved, "saved", later(1000), "v2"), saved);
+
+    const noted = setVersionNote(saved, "v1", "Cut the hedging.");
+    assert.equal(noted.revisions[0].note, "Cut the hedging.");
+    assert.equal(noted.revisionPriority, "Tighten the claim.");
+    assert.equal(hasUnsavedChanges(noted), false);
+  });
+
+  it("keeps a version automatically before the first edit, then only after the gap", () => {
+    const start = draft("First try.", "Body text.");
+    const first = autoVersion(start, T0, "v1");
+    assert.equal(first.revisions.length, 1);
+    assert.equal(first.revisions[0].kind, "auto");
+    assert.equal(first.revisions[0].note, "");
+
+    const edited = { ...first, drafts: { ...first.drafts, a: "Second try." } };
+    assert.equal(autoVersion(edited, later(AUTO_GAP_MS - 1), "v2"), edited);
+    const second = autoVersion(edited, later(AUTO_GAP_MS), "v2");
+    assert.deepEqual(second.revisions.map((item) => item.id), ["v2", "v1"]);
+    assert.equal(second.revisions[0].sections[0].text, "Second try.");
+
+    // Nothing written yet means nothing worth keeping.
+    const blank = draft("", "<p><br></p>");
+    assert.equal(autoVersion(blank, T0, "v1"), blank);
+  });
+
+  it("restores a version, keeping the draft as it was so the restore can be undone", () => {
+    let project = saveVersion(draft("<p><strong>First</strong> try.</p>", "Body one."), "saved", T0, "v1");
+    project = { ...project, drafts: { a: "Second try.", b: "Body two." } };
+    project = saveVersion(project, "saved", later(1000), "v2");
+    project = { ...project, drafts: { a: "Third try.", b: "Body two." } };
+
+    const restored = restoreVersion(project, "v1", later(2000), "v3");
+    assert.deepEqual(restored.drafts, { a: "<p><strong>First</strong> try.</p>", b: "Body one." });
+    assert.deepEqual(restored.revisions.map((item) => [item.id, item.kind]), [["v3", "restore"], ["v2", "saved"], ["v1", "saved"]]);
+    assert.equal(restored.revisions[0].sections[0].text, "Third try.");
+    // And back again.
+    assert.deepEqual(restoreVersion(restored, "v3", later(3000), "v4").drafts, { a: "Third try.", b: "Body two." });
+    assert.equal(restoreVersion(project, "nope", later(2000), "v3"), project);
+
+    // A section taken off the outline since is left out, and one added since keeps its text.
+    const reshaped = {
+      ...project,
+      sections: [
+        { id: "a", title: "Intro", note: "" },
+        { id: "c", title: "New part", note: "" },
+      ],
+      drafts: { a: "Third try.", c: "Fresh." },
+    };
+    assert.deepEqual(restorePlan(reshaped, reshaped.revisions[1]), { restored: 1, missing: ["Body"] });
+    const partial = restoreVersion(reshaped, "v1", later(2000), "v3");
+    assert.deepEqual(partial.drafts, { a: "<p><strong>First</strong> try.</p>", c: "Fresh." });
+  });
+
+  it("deletes a version from the history without touching the draft", () => {
+    let project = saveVersion(draft("First try.", "Body one."), "saved", T0, "v1");
+    project = { ...project, drafts: { a: "Second try.", b: "Body one." } };
+    project = saveVersion(project, "saved", later(1000), "v2");
+    project = { ...project, drafts: { a: "Third try.", b: "Body one." } };
+    project = saveVersion(project, "saved", later(2000), "v3");
+
+    const fewer = removeVersion(project, "v2");
+    assert.deepEqual(fewer.revisions.map((item) => item.id), ["v3", "v1"]);
+    assert.deepEqual(fewer.drafts, project.drafts);
+    // The version after the deleted one is now compared with the one before it.
+    assert.deepEqual(versionChanges(fewer.revisions[1].sections, fewer.revisions[0].sections)[0].parts, [
+      { kind: "removed", text: "First" },
+      { kind: "added", text: "Third" },
+      { kind: "same", text: " try." },
+    ]);
+    assert.equal(removeVersion(project, "nope"), project);
+
+    // Deleting the newest leaves the draft unsaved again, and deleting them all empties the history.
+    const noNewest = removeVersion(project, "v3");
+    assert.equal(hasUnsavedChanges(project), false);
+    assert.equal(hasUnsavedChanges(noNewest), true);
+    assert.deepEqual(removeVersion(removeVersion(noNewest, "v2"), "v1").revisions, []);
+  });
+
+  it("describes what each version changed, section by section", () => {
+    const older = [
+      { id: "a", title: "Intro", text: "<p>The press changed everything.</p>" },
+      { id: "b", title: "Body", text: "Stays the same." },
+      { id: "gone", title: "Old part", text: "Cut this part." },
+    ];
+    const newer = [
+      { id: "a", title: "Intro", text: "<p>The press changed <em>reading</em> slowly.</p>" },
+      { id: "b", title: "Body", text: "<p>Stays the same.</p>" },
+      { id: "c", title: "", text: "Two words" },
+    ];
+    const changes = versionChanges(older, newer);
+    assert.deepEqual(changes.map((change) => [change.id, change.title, change.status, change.added, change.removed]), [
+      ["a", "Intro", "changed", 2, 1],
+      ["b", "Body", "same", 0, 0],
+      ["c", "Untitled section", "new", 2, 0],
+      ["gone", "Old part", "gone", 0, 3],
+    ]);
+    assert.deepEqual(changes[0].parts, [
+      { kind: "same", text: "The press changed " },
+      { kind: "removed", text: "everything" },
+      { kind: "added", text: "reading slowly" },
+      { kind: "same", text: "." },
+    ]);
+    assert.equal(changeSummary(changes), "4 words added, 4 removed");
+    assert.equal(changeSummary(versionChanges(newer, newer)), "No change in wording");
+    assert.equal(changeSummary(versionChanges([{ id: "a", title: "Intro", text: "One" }], [{ id: "a", title: "Intro", text: "One more" }])), "1 word added");
+    const first = versionChanges(null, newer);
+    assert.equal(first.every((change) => change.status === "first"), true);
+    assert.equal(changeSummary(first), "Earliest version kept");
+  });
+
+  it("bounds the history, dropping automatic versions before saved ones", () => {
+    let project = draft("Start.", "Body.");
+    for (let index = 0; index < REVISION_LIMIT + 10; index += 1) {
+      project = { ...project, drafts: { ...project.drafts, a: `Try ${index}.` } };
+      project = saveVersion(project, index < 5 ? "saved" : "auto", later(index * 1000), `v${index}`);
+    }
+    assert.equal(project.revisions.length, REVISION_LIMIT);
+    assert.equal(project.revisions[0].id, `v${REVISION_LIMIT + 9}`);
+    for (let index = 0; index < 5; index += 1) assert.ok(project.revisions.some((item) => item.id === `v${index}`), `v${index}`);
+
+    // Very large drafts are held to a size budget, and the newest version always stays.
+    let heavy = draft("x", "y");
+    for (let index = 0; index < 4; index += 1) {
+      heavy = { ...heavy, drafts: { ...heavy.drafts, a: `${index}`.repeat(REVISION_BUDGET / 2 - 10) } };
+      heavy = saveVersion(heavy, "saved", later(index * 1000), `h${index}`);
+    }
+    assert.deepEqual(heavy.revisions.map((item) => item.id), ["h3", "h2"]);
+  });
+
+  it("reads saved versions back, newest first, and drops what is malformed", () => {
+    const project = saveVersion(draft("One.", "Two."), "saved", T0, "v1");
+    assert.deepEqual(normalizeProject(JSON.parse(JSON.stringify(project))).revisions, project.revisions);
+    assert.deepEqual(normalizeProject({}).revisions, []);
+    assert.deepEqual(emptyProject().revisions, []);
+    assert.deepEqual(sampleProject().revisions, []);
+    assert.deepEqual(sampleEssayProject().revisions, []);
+
+    const cleaned = normalizeRevisions([
+      null,
+      { id: "", savedAt: T0, sections: [] },
+      { id: "bad-date", savedAt: "soon", sections: [] },
+      { id: "old", savedAt: T0, kind: "mystery", note: 7, sections: [{ id: "a", text: "A" }, { id: "", text: "x" }, { id: "b" }, "junk"] },
+      { id: "new", savedAt: later(5000), kind: "restore", note: "Why", sections: [{ id: "a", title: "Intro", text: "B" }] },
+      { id: "new", savedAt: later(9000), sections: [] },
+    ]);
+    assert.deepEqual(cleaned, [
+      { id: "new", savedAt: later(5000), kind: "restore", note: "Why", sections: [{ id: "a", title: "Intro", text: "B" }] },
+      { id: "old", savedAt: T0, kind: "saved", note: "", sections: [{ id: "a", title: "", text: "A" }] },
+    ]);
+    assert.deepEqual(normalizeRevisions("junk"), []);
+  });
+});

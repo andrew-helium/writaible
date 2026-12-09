@@ -6,7 +6,6 @@ import { Input } from "@/components/ui/input";
 import {
   Sheet,
   SheetContent,
-  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
@@ -88,9 +87,6 @@ export function SettingsSheet({
       <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
         <SheetHeader>
           <SheetTitle className="serif text-2xl">Settings</SheetTitle>
-          <SheetDescription>
-            The tutor uses what you are writing for, what you want help on, and what you later say you decided or set aside.
-          </SheetDescription>
         </SheetHeader>
         <div className="grid gap-8 px-4 pb-6">
           <WorkflowEditor active={open} />
@@ -98,9 +94,6 @@ export function SettingsSheet({
             <legend id="tutor-functions-heading" className="serif text-2xl">
               Allowed functions of the AI tutor
             </legend>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              Checked means the tutor may do that work. Unchecked means it asks you to do it.
-            </p>
             <div className="mt-4 grid gap-4">
               {TUTOR_FUNCTIONS.map((item) => (
                 <label key={item.id} className="flex items-start gap-3" htmlFor={`tutor-function-${item.id}`}>
@@ -115,7 +108,7 @@ export function SettingsSheet({
                     <span className="mt-0.5 block text-sm leading-6 text-muted-foreground">{item.description}</span>
                     {!project.tutorAllowance[item.id] && (project.tutorBypass ?? []).includes(item.id) ? (
                       <span className="mt-1 block text-sm leading-6">
-                        Set aside: you said a denial of this was not true.
+                        Lifted: you chose to see an answer anyway.
                       </span>
                     ) : null}
                   </span>

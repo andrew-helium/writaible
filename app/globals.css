@@ -711,6 +711,55 @@ button.tutor-point[aria-current="true"] {
   padding: 0.7rem 0.8rem;
 }
 
+.context-link {
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--primary);
+  text-decoration: underline;
+  text-decoration-thickness: 0.06em;
+  text-underline-offset: 0.16em;
+  cursor: pointer;
+}
+.context-link:hover {
+  text-decoration-thickness: 0.1em;
+}
+
+.use-log-list {
+  display: grid;
+  max-height: 24rem;
+  overflow-y: auto;
+}
+.use-log-list > li {
+  border-top: 1px solid var(--line);
+  padding: 0.6rem 0;
+}
+.use-log-list > li:first-child {
+  border-top: 0;
+}
+.use-log-tag {
+  display: inline-block;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.4rem;
+}
+.use-log-tag[data-outcome="held"] {
+  border-color: color-mix(in oklch, var(--clay) 55%, var(--line));
+  background: color-mix(in oklch, var(--clay) 12%, transparent);
+}
+.use-log-tag[data-outcome="answered"] {
+  border-color: color-mix(in oklch, var(--primary) 45%, var(--line));
+  background: color-mix(in oklch, var(--primary) 10%, transparent);
+}
+
+.allow-block {
+  border-radius: 0.8rem;
+  border: 1px solid var(--line);
+  background: color-mix(in oklab, var(--background) 60%, transparent);
+  padding: 0.6rem 0.8rem;
+}
+
 .mind-board {
   position: relative;
   height: 34rem;
@@ -1240,6 +1289,135 @@ html.is-lofi .topbar-extra {
   fill: #e7b84a;
   stroke: #b98a1c;
 }
+.history-dialog {
+  display: flex;
+  flex-direction: column;
+  height: min(90dvh, 56rem);
+  overflow: hidden;
+}
+.history-body {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  gap: 1rem;
+  grid-template-rows: minmax(0, 11rem) minmax(0, 1fr);
+}
+@media (min-width: 768px) {
+  .history-body {
+    grid-template-columns: minmax(0, 1fr) 17rem;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .history-list {
+    order: 2;
+  }
+}
+.history-list {
+  min-height: 0;
+  overflow-y: auto;
+  border-radius: 0.8rem;
+  border: 1px solid var(--line);
+  background: color-mix(in oklab, var(--background) 60%, transparent);
+}
+.history-list > ol > li + li {
+  border-top: 1px solid var(--line);
+}
+.history-item {
+  display: grid;
+  width: 100%;
+  gap: 0.1rem;
+  border-left: 3px solid transparent;
+  padding: 0.6rem 0.75rem;
+  text-align: left;
+}
+.history-item:hover {
+  background: color-mix(in oklab, var(--accent) 60%, transparent);
+}
+.history-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.history-item[aria-current="true"] {
+  border-left-color: var(--primary);
+  background: var(--accent);
+}
+.history-item-note {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.75rem;
+  font-style: italic;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.history-count-add {
+  font-weight: 600;
+  color: oklch(0.42 0.1 150);
+}
+.history-count-del {
+  font-weight: 600;
+  color: var(--destructive);
+}
+.history-view {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 0.75rem;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+.history-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.history-confirm {
+  border-radius: 0.8rem;
+  border: 1px solid color-mix(in oklch, var(--primary) 45%, var(--line));
+  background: var(--accent);
+  padding: 0.7rem 0.8rem;
+}
+.history-confirm[data-kind="delete"] {
+  border-color: color-mix(in oklch, var(--destructive) 45%, var(--line));
+  background: color-mix(in oklch, var(--destructive) 7%, var(--card));
+}
+.history-paper {
+  display: grid;
+  gap: 1.5rem;
+  border-radius: 0.8rem;
+  border: 1px solid var(--line);
+  background: var(--card);
+  padding: 1.1rem 1.25rem;
+}
+.history-section[data-status="gone"] h3 {
+  text-decoration: line-through;
+}
+.history-tag {
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.4rem;
+  color: var(--muted-foreground);
+}
+.diff-add {
+  border-radius: 0.2rem;
+  background: oklch(0.9 0.07 150);
+  color: oklch(0.3 0.07 155);
+  text-decoration: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.diff-del {
+  border-radius: 0.2rem;
+  background: oklch(0.93 0.04 28);
+  color: oklch(0.43 0.13 28);
+  text-decoration: line-through;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
 .pal-shop-top {
   position: sticky;
   top: -1px;

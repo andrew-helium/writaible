@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { BrandMark } from "@/components/brand-mark";
 import { ProjectLibrary } from "@/components/project-library";
 import { ResourcesSheet } from "@/components/resources-sheet";
 import { useProject } from "@/components/project-provider";
@@ -38,11 +39,8 @@ export function TopBar({
     <header className="sticky top-0 z-30 border-b border-border/80 bg-background/80 backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-6">
         <Link href="/" className="group flex min-w-0 items-center gap-2.5">
-          <span className="grid size-8 place-items-center rounded-full border border-border bg-card" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M3 3.5h4.2c.7 1.3 1.1 2.2 1.1 4.5 0-2.3.4-3.2 1.1-4.5H13" stroke="currentColor" strokeWidth="1.2" />
-              <path d="M8 3.2v9.3" stroke="currentColor" strokeWidth="1.2" />
-            </svg>
+          <span className="size-9 shrink-0 overflow-hidden rounded-[0.55rem] border border-border bg-card" aria-hidden="true">
+            <BrandMark className="block size-full" />
           </span>
           <span className="serif text-lg leading-none tracking-tight">WritAIble</span>
         </Link>

@@ -152,25 +152,43 @@ export interface RevisionSnapshot {
   capturedAt: string;
 }
 
+/** One section of the draft as it was in a version: the formatted text, and the title it had then. */
+export interface RevisionSection {
+  id: string;
+  title: string;
+  text: string;
+}
+
+/** A version of the whole draft kept in the edit history. */
+export interface RevisionVersion {
+  id: string;
+  savedAt: string;
+  /** `saved`: the writer saved it. `auto`: kept while they revised. `restore`: kept just before a restore. */
+  kind: "saved" | "auto" | "restore";
+  /** The writer's note for this version. A saved version starts with the revision priority. */
+  note: string;
+  sections: RevisionSection[];
+}
+
 export const TUTOR_FUNCTIONS = [
   {
     id: "surface",
-    label: "Surface",
+    label: "Surface suggestions",
     description: "Grammar, vocabulary, and local expression",
   },
   {
     id: "structural",
-    label: "Structure",
+    label: "Structural suggestions",
     description: "Outlines, sequencing, and global organization",
   },
   {
     id: "idea",
-    label: "Idea",
+    label: "Idea suggestions",
     description: "Claims, examples, perspectives, and content directions",
   },
   {
     id: "reasoning",
-    label: "Reasoning",
+    label: "Reasoning suggestions",
     description: "Warrants, counterarguments, evidence interpretation, and argumentative logic",
   },
 ] as const;
@@ -212,8 +230,9 @@ export interface Project {
   sections: OutlineSection[];
   drafts: Record<string, string>;
   revisionPriority: string;
-  revisionPass: "argument" | "sentences";
   snapshots: Record<string, RevisionSnapshot>;
+  /** The edit history of the draft, newest first. */
+  revisions: RevisionVersion[];
   citationLinks: CitationLink[];
   archivedDrafts: ArchivedDraft[];
   log: LogEntry[];

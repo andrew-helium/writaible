@@ -69,10 +69,7 @@ export function ReferPanel({
   return (
     <section aria-label="Reference">
       {heading ? <h2 className="serif mb-2 text-2xl">Reference</h2> : null}
-      <label className="block text-sm" htmlFor={fieldId}>
-        Page to show beside this one
-      </label>
-      <select id={fieldId} className="field-select mt-1" value={selected} onChange={(event) => onToken(event.target.value)}>
+      <select id={fieldId} className="field-select" aria-label="Page to show" value={selected} onChange={(event) => onToken(event.target.value)}>
         {options.map((option) => (
           <option key={option.token} value={option.token}>
             {option.label}
@@ -103,7 +100,6 @@ export function ReferPanel({
       ) : (
         <div className="serif mt-3 max-h-[50vh] overflow-auto whitespace-pre-wrap text-base leading-7">{textFor(selected)}</div>
       )}
-      <p className="mt-2 text-xs text-muted-foreground">Read only. Edits stay on the card you opened.</p>
     </section>
   );
 }

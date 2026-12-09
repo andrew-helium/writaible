@@ -46,9 +46,9 @@ export function buildDisclosure(project: Project, entries: LogEntry[]) {
       (entry.points ?? []).forEach((point, index) => {
         lines.push(`   Place ${index + 1} the tutor pointed at: “${point.phrase}” ${point.reason}`);
       });
-      if (entry.ruling?.trim()) lines.push(`   Why this tutoring: ${entry.ruling.trim()}`);
-      if (entry.rulingVerdict === "true") lines.push("   I said this reason was true.");
-      if (entry.rulingVerdict === "false") lines.push("   I said this reason was not true, and the restriction was lifted.");
+      if (entry.ruling?.trim()) lines.push(`   Whether the tutor was allowed to answer: ${entry.ruling.trim()}`);
+      if (entry.rulingVerdict === "true") lines.push("   I chose not to see an answer.");
+      if (entry.rulingVerdict === "false") lines.push("   I chose to see the answer anyway, and the restriction was lifted.");
       if (entry.nextAction.trim()) lines.push(`   Next action offered: ${entry.nextAction.trim()}`);
     }
     if (entry.includeNote) {

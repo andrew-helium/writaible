@@ -1,3 +1,4 @@
+import { normalizeRevisions } from "@/lib/revisions";
 import type {
   ArchivedDraft,
   CitationLink,
@@ -118,8 +119,8 @@ export function emptyProject(): Project {
     sections: [],
     drafts: {},
     revisionPriority: "",
-    revisionPass: "argument",
     snapshots: {},
+    revisions: [],
     citationLinks: [],
     archivedDrafts: [],
     log: [],
@@ -300,8 +301,8 @@ export function normalizeProject(input: unknown): Project {
     sections,
     drafts,
     revisionPriority: asString(raw.revisionPriority),
-    revisionPass: raw.revisionPass === "sentences" ? "sentences" : "argument",
     snapshots,
+    revisions: normalizeRevisions(raw.revisions),
     citationLinks: Array.isArray(raw.citationLinks)
       ? raw.citationLinks.filter(
           (link): link is CitationLink =>
@@ -469,8 +470,8 @@ export function sampleProject(): Project {
         "A later study of parish attendance claims the opposite pattern (Rivera 42). I dropped that citation in while taking notes, and I am not sure which saved source it belongs to.",
     },
     revisionPriority: "Move from describing each historian to saying what the contrast means.",
-    revisionPass: "argument",
     snapshots: {},
+    revisions: [],
     citationLinks: [],
     archivedDrafts: [],
     log: [],
