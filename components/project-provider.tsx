@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useState, useSyncExternalStore } from "react";
 import { emptyProject, normalizeProject } from "@/lib/project-data";
+import { sampleEssayProject } from "@/lib/sample-essay";
 import type { Project } from "@/lib/types";
 import { reconcileOrder } from "@/lib/workflow";
 
@@ -102,6 +103,8 @@ type ProjectContextValue = {
   replace: (project: Project) => void;
   openProject: (id: string) => void;
   createProject: () => void;
+  /** Adds a filled-in example project and opens it. */
+  createSampleProject: () => void;
   deleteProject: (id: string) => void;
 };
 
@@ -163,6 +166,12 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
     save({ activeId: next.id, projects: [...current.projects, next] });
   }, [save]);
 
+  const createSampleProject = useCallback(() => {
+    const current = readLibrary();
+    const next = touch(normalizeProject(sampleEssayProject()));
+    save({ activeId: next.id, projects: [...current.projects, next] });
+  }, [save]);
+
   const deleteProject = useCallback(
     (id: string) => {
       const current = readLibrary();
@@ -188,6 +197,7 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
         replace,
         openProject,
         createProject,
+        createSampleProject,
         deleteProject,
       }}
     >

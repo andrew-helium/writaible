@@ -1,8 +1,9 @@
-import { STEPS, type OutlineSection, type StepKey, type WorkflowCard, type WorkflowLoop } from "@/lib/types";
+import { STEPS, type OutlineSection, type StepKey, type WorkflowCard, type WorkflowRepeat } from "@/lib/types";
 
 export const WORKFLOW_LIMIT = 20;
 export const WORKFLOW_NOTE_LIMIT = 160;
-export const LOOP_TIMES_LIMIT = 20;
+export const SECTION_NOTE_LIMIT = 400;
+export const REPEAT_TIMES_LIMIT = 20;
 
 export function defaultWorkflow(): WorkflowCard[] {
   return STEPS.map((step) => ({ id: `step_${step}`, step, note: "" }));
@@ -26,29 +27,99 @@ export function uniqueStepOrder(cards: WorkflowCard[]) {
   return order;
 }
 
-export function loopBounds(cards: WorkflowCard[], loop: WorkflowLoop | null) {
-  if (!loop) return null;
-  const start = cards.findIndex((card) => card.id === loop.startId);
-  const end = cards.findIndex((card) => card.id === loop.endId);
+export function repeatBounds(cards: WorkflowCard[], repeat: WorkflowRepeat) {
+  const start = cards.findIndex((card) => card.id === repeat.startId);
+  const end = cards.findIndex((card) => card.id === repeat.endId);
   if (start < 0 || end < start) return null;
   return { start, end };
 }
 
-export function cleanLoop(cards: WorkflowCard[], loop: WorkflowLoop | null): WorkflowLoop | null {
-  if (!loop) return null;
-  let start = cards.findIndex((card) => card.id === loop.startId);
-  let end = cards.findIndex((card) => card.id === loop.endId);
-  if (start < 0 || end < 0) return null;
-  if (end < start) {
-    const swap = start;
-    start = end;
-    end = swap;
+/**
+ * Repairs a list of repeats so each one sits on steps that exist and no step is in two repeats.
+ * When two repeats would share a step, the shorter one keeps its steps and the longer one is cut back.
+ */
+export function cleanRepeats(cards: WorkflowCard[], repeats: WorkflowRepeat[]): WorkflowRepeat[] {
+  const ids = new Set<string>();
+  const spans: { repeat: WorkflowRepeat; start: number; end: number }[] = [];
+  for (const repeat of repeats) {
+    if (!repeat.id || ids.has(repeat.id)) continue;
+    let start = cards.findIndex((card) => card.id === repeat.startId);
+    let end = cards.findIndex((card) => card.id === repeat.endId);
+    if (start < 0 || end < 0) continue;
+    if (end < start) [start, end] = [end, start];
+    ids.add(repeat.id);
+    spans.push({ repeat, start, end });
   }
-  const times =
-    loop.times === null
-      ? null
-      : Math.min(LOOP_TIMES_LIMIT, Math.max(1, Math.trunc(loop.times)));
-  return { startId: cards[start].id, endId: cards[end].id, times };
+  const taken = cards.map(() => false);
+  const kept: { repeat: WorkflowRepeat; start: number }[] = [];
+  for (const span of [...spans].sort((a, b) => a.end - a.start - (b.end - b.start))) {
+    let start = span.start;
+    while (start <= span.end && taken[start]) start += 1;
+    if (start > span.end) continue;
+    let end = start;
+    while (end < span.end && !taken[end + 1]) end += 1;
+    for (let index = start; index <= end; index += 1) taken[index] = true;
+    const { repeat } = span;
+    kept.push({
+      start,
+      repeat: {
+        id: repeat.id,
+        startId: cards[start].id,
+        endId: cards[end].id,
+        times: repeat.times === null ? null : Math.min(REPEAT_TIMES_LIMIT, Math.max(1, Math.trunc(repeat.times) || 1)),
+        pass: Math.min(100, Math.max(0, Math.trunc(repeat.pass) || 0)),
+        open: repeat.open !== false,
+      },
+    });
+  }
+  return kept.sort((a, b) => a.start - b.start).map((item) => item.repeat);
+}
+
+/** Starts a repeat's count over when its steps or its number of times changed. */
+export function settleRepeats(previous: WorkflowRepeat[], next: WorkflowRepeat[]): WorkflowRepeat[] {
+  return next.map((repeat) => {
+    const before = previous.find((item) => item.id === repeat.id);
+    const same = before && before.startId === repeat.startId && before.endId === repeat.endId && before.times === repeat.times;
+    return same ? repeat : { ...repeat, pass: 0, open: true };
+  });
+}
+
+/** For each step, the number of the repeat it belongs to, counting from 1, or 0 when it is in none. */
+export function repeatMarks(cards: WorkflowCard[], repeats: WorkflowRepeat[]) {
+  const marks = cards.map(() => 0);
+  repeats.forEach((repeat, at) => {
+    const bounds = repeatBounds(cards, repeat);
+    if (!bounds) return;
+    for (let index = bounds.start; index <= bounds.end; index += 1) marks[index] = at + 1;
+  });
+  return marks;
+}
+
+/** The steps a repeat may start and end on without taking a step from another repeat. */
+export function repeatRoom(cards: WorkflowCard[], repeats: WorkflowRepeat[], id: string) {
+  const repeat = repeats.find((item) => item.id === id);
+  const bounds = repeat ? repeatBounds(cards, repeat) : null;
+  if (!repeat || !bounds) return { starts: [] as number[], ends: [] as number[] };
+  const marks = repeatMarks(cards, repeats.filter((item) => item.id !== id));
+  let low = bounds.start;
+  while (low > 0 && marks[low - 1] === 0) low -= 1;
+  let high = bounds.end;
+  while (high < cards.length - 1 && marks[high + 1] === 0) high += 1;
+  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+  return { starts: range(low, bounds.end), ends: range(bounds.start, high) };
+}
+
+/** Adds a repeat on the first stretch of steps that no repeat uses. Returns null when every step is taken. */
+export function addRepeat(cards: WorkflowCard[], repeats: WorkflowRepeat[], id: string): WorkflowRepeat[] | null {
+  const marks = repeatMarks(cards, repeats);
+  const start = marks.indexOf(0);
+  if (start < 0) return null;
+  let end = start;
+  while (end < cards.length - 1 && marks[end + 1] === 0) end += 1;
+  return cleanRepeats(cards, [
+    ...repeats,
+    { id, startId: cards[start].id, endId: cards[end].id, times: null, pass: 0, open: true },
+  ]);
 }
 
 export function sectionToken(id: string) {
@@ -134,6 +205,16 @@ export function moveTokenTo(order: string[], token: string, toIndex: number) {
   const from = order.indexOf(token);
   if (from < 0 || toIndex < 0 || toIndex >= order.length || from === toIndex) return order;
   const copy = order.slice();
+  const [item] = copy.splice(from, 1);
+  copy.splice(toIndex, 0, item);
+  return copy;
+}
+
+/** Moves a section to a place in the list, counting from 0 in the list as it will be afterwards. */
+export function moveSectionTo(sections: OutlineSection[], id: string, toIndex: number) {
+  const from = sections.findIndex((section) => section.id === id);
+  if (from < 0 || toIndex < 0 || toIndex >= sections.length || from === toIndex) return sections;
+  const copy = sections.slice();
   const [item] = copy.splice(from, 1);
   copy.splice(toIndex, 0, item);
   return copy;

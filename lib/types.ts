@@ -15,10 +15,17 @@ export interface WorkflowCard {
   note: string;
 }
 
-export interface WorkflowLoop {
+/** A stretch of the workflow the writer goes through more than once. Repeats never share a step. */
+export interface WorkflowRepeat {
+  id: string;
   startId: string;
   endId: string;
+  /** How many times to go back to the start, or null to repeat until the writer stops. */
   times: number | null;
+  /** How many times the writer has gone back so far. */
+  pass: number;
+  /** False once the writer has stopped an open-ended repeat. */
+  open: boolean;
 }
 
 export type CitationStyle = "MLA" | "APA" | "Chicago";
@@ -56,6 +63,8 @@ export interface SourceRecord {
 export interface OutlineSection {
   id: string;
   title: string;
+  /** A short note about what the section is for. */
+  note: string;
 }
 
 export interface MindNode {
@@ -64,6 +73,13 @@ export interface MindNode {
   x: number;
   y: number;
   parentId: string | null;
+}
+
+/** A connection the writer drew between two ideas on the mind map. */
+export interface MindLink {
+  id: string;
+  from: string;
+  to: string;
 }
 
 export type Disposition = "used" | "adapted" | "unused";
@@ -77,6 +93,15 @@ export function tutorSourceLabel(source: TutorSource) {
   return "Gemini";
 }
 
+/** A place in the page the tutor pointed at, and why. */
+export interface TutorPoint {
+  /** Words copied exactly from the page. */
+  phrase: string;
+  reason: string;
+}
+
+export const TUTOR_POINT_LIMIT = 5;
+
 export interface LogEntry {
   id: string;
   createdAt: string;
@@ -89,6 +114,8 @@ export interface LogEntry {
   studentRequest: string;
   draftExcerpt: string;
   quotedPhrase: string;
+  /** Places the tutor pointed at. Entries saved before this existed have none. */
+  points?: TutorPoint[];
   response: string;
   why: string;
   nextAction: string;
@@ -133,7 +160,7 @@ export const TUTOR_FUNCTIONS = [
   },
   {
     id: "structural",
-    label: "Structural",
+    label: "Structure",
     description: "Outlines, sequencing, and global organization",
   },
   {
@@ -175,17 +202,15 @@ export interface Project {
   wordGoal: number;
   customOrder: string[] | null;
   workflow: WorkflowCard[] | null;
-  workflowLoop: WorkflowLoop | null;
-  loopPass: number;
-  loopOpen: boolean;
+  workflowRepeats: WorkflowRepeat[];
   brainstormDoc: string;
   mindNodes: MindNode[];
+  mindLinks: MindLink[];
   researchNotes: string;
   sources: SourceRecord[];
   claim: string;
   sections: OutlineSection[];
   drafts: Record<string, string>;
-  instructorFeedback: string;
   revisionPriority: string;
   revisionPass: "argument" | "sentences";
   snapshots: Record<string, RevisionSnapshot>;
@@ -215,7 +240,7 @@ export const STEP_META: Record<StepKey, StepMeta> = {
       "Writers choose a topic and gather what an assignment requires before the paper has a shape. This step holds the sources and notes that work depends on.",
   },
   outline: {
-    label: "Outlining",
+    label: "Outline",
     index: "03",
     blurb:
       "Plan the structure that will carry your ideas and meet the assignment. Many writers start with an introduction, a body, and a conclusion, then fill that skeleton in.",
@@ -233,7 +258,7 @@ export const STEP_META: Record<StepKey, StepMeta> = {
       "Revision looks at your topic, your ideas, your audience, and how the writing is organized. Editing then takes care of grammar, awkward phrases, and other small errors.",
   },
   format: {
-    label: "Formatting",
+    label: "Polish and format",
     index: "06",
     blurb:
       "Polishing means checking grammar, spelling, punctuation, and sentences that do not yet make sense. Here that last pass also includes citation style and any reference details still missing.",
@@ -324,11 +349,6 @@ export const HELP_CHIPS: Record<StepKey, { id: string; label: string; request: s
     },
   ],
   revise: [
-    {
-      id: "instructor",
-      label: "Use the instructor note",
-      request: "Turn the instructor feedback into a practical task for this passage.",
-    },
     {
       id: "argument",
       label: "Check the argument",

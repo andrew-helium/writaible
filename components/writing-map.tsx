@@ -16,7 +16,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { STEP_META, WRITING_PROCESS_SOURCE, type StepKey } from "@/lib/types";
 import { plainText } from "@/lib/rich-text";
-import { cleanLoop, loopBounds, workflowCards } from "@/lib/workflow";
+import { cleanRepeats, repeatMarks, workflowCards } from "@/lib/workflow";
 
 const STEP_HREFS: Record<StepKey, string> = {
   brainstorm: "/workspace/brainstorm",
@@ -39,7 +39,7 @@ function hasStarted(step: StepKey, project: ReturnType<typeof useProject>["proje
   if (step === "research") return Boolean(plainText(project.researchNotes).trim() || project.sources.length);
   if (step === "outline") return Boolean(project.claim.trim() || project.sections.length);
   if (step === "draft") return Object.values(project.drafts).some((text) => plainText(text).trim());
-  if (step === "revise") return Boolean(project.instructorFeedback.trim() || project.revisionPriority.trim());
+  if (step === "revise") return Boolean(project.revisionPriority.trim());
   return project.sources.length > 0;
 }
 
@@ -52,7 +52,9 @@ export function WritingMap() {
   const writingRef = useRef<HTMLTextAreaElement>(null);
   const helpRef = useRef<HTMLTextAreaElement>(null);
   const cards = workflowCards(project.workflow);
-  const bounds = loopBounds(cards, cleanLoop(cards, project.workflowLoop));
+  const repeats = cleanRepeats(cards, project.workflowRepeats);
+  const marks = repeatMarks(cards, repeats);
+  const repeatTag = (index: number) => (marks[index] === 0 ? null : repeats.length > 1 ? `Repeat ${marks[index]}` : "Repeat");
 
   if (project.id !== trackedId) {
     setTrackedId(project.id);
@@ -118,16 +120,17 @@ export function WritingMap() {
                 <h2 className="serif text-3xl leading-tight">Where are you in the process?</h2>
                 <p className="mt-2 text-sm leading-6 text-muted-foreground">
                   Choose any step. Each one keeps its own page.
-                  {bounds && project.workflowLoop
-                    ? project.workflowLoop.times === null
-                      ? " The marked steps repeat until you stop."
-                      : ` The marked steps repeat ${project.workflowLoop.times} ${project.workflowLoop.times === 1 ? "time" : "times"}.`
-                    : ""}
+                  {repeats.length > 1
+                    ? " The marked steps repeat. Steps with the same number repeat together."
+                    : repeats.length === 1
+                      ? repeats[0].times === null
+                        ? " The marked steps repeat until you stop."
+                        : ` The marked steps repeat ${repeats[0].times} ${repeats[0].times === 1 ? "time" : "times"}.`
+                      : ""}
                 </p>
                 <div className="mt-4 border-t border-border">
                   {cards.map((card, index) => {
                     const meta = STEP_META[card.step];
-                    const inLoop = bounds ? index >= bounds.start && index <= bounds.end : false;
                     return (
                       <Link key={card.id} href={STEP_HREFS[card.step]} className="step-choice">
                         <span className="kicker pt-1">{String(index + 1).padStart(2, "0")}</span>
@@ -137,7 +140,7 @@ export function WritingMap() {
                             {card.note || meta.blurb}
                           </span>
                         </span>
-                        <span className="kicker pt-1">{inLoop ? "Loop" : hasStarted(card.step, project) ? "Started" : "Open"}</span>
+                        <span className="kicker pt-1">{repeatTag(index) ?? (hasStarted(card.step, project) ? "Started" : "Open")}</span>
                       </Link>
                     );
                   })}
@@ -215,12 +218,11 @@ export function WritingMap() {
             <div className="step-dialog-list border-t border-border">
               {cards.map((card, index) => {
                 const meta = STEP_META[card.step];
-                const inLoop = bounds ? index >= bounds.start && index <= bounds.end : false;
                 return (
                   <Link key={card.id} href={STEP_HREFS[card.step]} className="step-choice">
                     <span className="kicker pt-1">{String(index + 1).padStart(2, "0")}</span>
                     <span className="serif min-w-0 text-xl leading-tight">{meta.label}</span>
-                    <span className="kicker pt-1">{inLoop ? "Loop" : hasStarted(card.step, project) ? "Started" : "Open"}</span>
+                    <span className="kicker pt-1">{repeatTag(index) ?? (hasStarted(card.step, project) ? "Started" : "Open")}</span>
                   </Link>
                 );
               })}
@@ -230,9 +232,6 @@ export function WritingMap() {
 
         <footer className="mt-12 max-w-2xl text-sm leading-6 text-muted-foreground">
           <p>
-            The tutor on this desk is built in, so your page stays on this device. After a Gemini key is added, asking the tutor sends the assignment, your notes, and the open page to Gemini. Nothing is saved on a server.
-          </p>
-          <p className="mt-4">
             Step descriptions are adapted from the Purdue Online Writing Lab’s account of brainstorming, outlining, drafting, revising, editing, and polishing.
           </p>
           <p className="mt-2">

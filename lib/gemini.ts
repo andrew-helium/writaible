@@ -1,4 +1,4 @@
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash";
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
 
 export function looksLikeGeminiKey(value: string) {
@@ -15,16 +15,96 @@ export function geminiEndpoint(model: string) {
   return `${ENDPOINT}/${geminiModel(model)}:generateContent`;
 }
 
-export function geminiRequest(system: string, user: string) {
+/** Aliases Google keeps pointed at a current model. Tried when the chosen model is retired or overloaded. */
+const FALLBACK_MODELS = ["gemini-flash-latest", "gemini-flash-lite-latest"];
+
+/** The chosen model, then the fallbacks, in the order they are tried. */
+export function geminiModels(value: string | undefined) {
+  return [...new Set([geminiModel(value), ...FALLBACK_MODELS])];
+}
+
+export interface GeminiBody {
+  systemInstruction: { parts: { text: string }[] };
+  contents: { role: string; parts: Record<string, unknown>[] }[];
+  generationConfig: Record<string, unknown>;
+}
+
+/** A request for a JSON reply. `schema` is the shape the reply must have, in Gemini's schema format. */
+export function geminiRequest(system: string, user: string, schema?: Record<string, unknown>): GeminiBody {
   return {
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: "user", parts: [{ text: user }] }],
     generationConfig: {
       temperature: 0.4,
-      maxOutputTokens: 4096,
+      maxOutputTokens: 8192,
       responseMimeType: "application/json",
+      // A short think keeps the reply inside the time a writer will wait for it.
+      thinkingConfig: { thinkingLevel: "low" },
+      ...(schema ? { responseSchema: schema } : {}),
     },
   };
+}
+
+/** The same request without the settings an older model may not accept. */
+function plainRequest(body: GeminiBody): GeminiBody {
+  const config = { ...body.generationConfig };
+  delete config.thinkingConfig;
+  delete config.responseSchema;
+  return { ...body, generationConfig: config };
+}
+
+export type GeminiOutcome =
+  | { ok: true; text: string; model: string }
+  | { ok: false; reason: "busy" | "refused" | "failed" };
+
+/**
+ * Sends a request and returns the reply text. A model that is retired, overloaded, or too slow is
+ * skipped for the next one, and a model that rejects the newer settings is asked again without them.
+ */
+export async function geminiGenerate(
+  apiKey: string,
+  body: GeminiBody,
+  options: { model?: string; totalMs: number; attemptMs: number; fetcher?: typeof fetch },
+): Promise<GeminiOutcome> {
+  const send = options.fetcher ?? fetch;
+  const deadline = Date.now() + options.totalMs;
+  let busy = false;
+  for (const model of geminiModels(options.model)) {
+    let attempt = body;
+    for (let tries = 0; tries < 2; tries += 1) {
+      const left = deadline - Date.now();
+      if (left < 1500) return { ok: false, reason: busy ? "busy" : "failed" };
+      let response: Response;
+      try {
+        response = await send(geminiEndpoint(model), {
+          method: "POST",
+          headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
+          body: JSON.stringify(attempt),
+          signal: AbortSignal.timeout(Math.min(left, options.attemptMs)),
+        });
+      } catch {
+        break;
+      }
+      if (response.status === 401 || response.status === 403) return { ok: false, reason: "refused" };
+      if (response.status === 429) return { ok: false, reason: "busy" };
+      if (response.status === 400 && attempt === body) {
+        attempt = plainRequest(body);
+        continue;
+      }
+      if (response.status === 503) busy = true;
+      if (!response.ok) break;
+      let payload: unknown = null;
+      try {
+        payload = await response.json();
+      } catch {
+        break;
+      }
+      const text = geminiResponseText(payload);
+      if (text) return { ok: true, text, model };
+      break;
+    }
+  }
+  return { ok: false, reason: busy ? "busy" : "failed" };
 }
 
 export function geminiResponseText(payload: unknown) {

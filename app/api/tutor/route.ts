@@ -1,14 +1,13 @@
-import { geminiEndpoint, geminiModel, geminiRequest, geminiResponseText } from "@/lib/gemini";
+import { geminiGenerate, geminiRequest } from "@/lib/gemini";
 import { offlineTutor, type TutorContext, type TutorFeedback } from "@/lib/offline-tutor";
 import { allowRate } from "@/lib/rate-limit";
 import { DEFAULT_TUTOR_ALLOWANCE, STEPS, TUTOR_FUNCTIONS, type StepKey, type TutorAllowance, type TutorFunctionId } from "@/lib/types";
 import { exactPhrase, clip } from "@/lib/text";
-import { parseModelJson, sanitizeFeedback, tutorMessages } from "@/lib/tutor-prompt";
+import { TUTOR_SCHEMA, parseModelJson, sanitizeFeedback, tutorMessages } from "@/lib/tutor-prompt";
 import { effectiveAllowance, requestFunction, tutorDecision } from "@/lib/tutor-allowance";
 import type { WriterNote } from "@/lib/writer-guidance";
 
 const NO_STORE = { "Cache-Control": "private, no-store" };
-const MODEL = geminiModel(process.env.GEMINI_MODEL);
 
 function json(body: unknown, status = 200) {
   return Response.json(body, { status, headers: NO_STORE });
@@ -50,7 +49,6 @@ function readContext(body: unknown): TutorContext | null {
       ? raw.outline.filter((item): item is string => typeof item === "string").slice(0, 30).map((item) => clip(item, 160))
       : [],
     style: asString(raw.style, 20) || "MLA",
-    instructorFeedback: asString(raw.instructorFeedback, 1500),
     revisionPriority: asString(raw.revisionPriority, 300),
     revisionPass: raw.revisionPass === "sentences" ? "sentences" : "argument",
     sectionTitle: asString(raw.sectionTitle, 160),
@@ -99,25 +97,13 @@ function readNotes(value: unknown): WriterNote[] {
 
 async function geminiTutor(ctx: TutorContext, apiKey: string): Promise<TutorFeedback | "busy" | "refused" | "failed"> {
   const messages = tutorMessages(ctx);
-  try {
-    const response = await fetch(geminiEndpoint(MODEL), {
-      method: "POST",
-      headers: {
-        "x-goog-api-key": apiKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(geminiRequest(messages.system, messages.user)),
-      signal: AbortSignal.timeout(25000),
-    });
-    if (response.status === 429 || response.status === 503) return "busy";
-    if (response.status === 401 || response.status === 403) return "refused";
-    if (!response.ok) return "failed";
-    const payload: unknown = await response.json();
-    const feedback = sanitizeFeedback(parseModelJson(geminiResponseText(payload)), ctx.draft);
-    return feedback ?? "failed";
-  } catch {
-    return "failed";
-  }
+  const reply = await geminiGenerate(apiKey, geminiRequest(messages.system, messages.user, TUTOR_SCHEMA), {
+    model: process.env.GEMINI_MODEL,
+    totalMs: 40000,
+    attemptMs: 20000,
+  });
+  if (!reply.ok) return reply.reason;
+  return sanitizeFeedback(parseModelJson(reply.text), ctx.draft) ?? "failed";
 }
 
 export async function POST(request: Request) {
