@@ -1,4 +1,5 @@
 import { projectLabel } from "@/lib/project-data";
+import { DECISION_LABEL, hasSuggestions, pointNote } from "@/lib/suggestions";
 import type { LogEntry, Project } from "@/lib/types";
 import { STEP_META } from "@/lib/types";
 import { formatWhen } from "@/lib/text";
@@ -44,14 +45,26 @@ export function buildDisclosure(project: Project, entries: LogEntry[]) {
     if (entry.includeResponse && entry.response.trim()) {
       lines.push(`   Tutor response: ${entry.response.trim()}`);
       (entry.points ?? []).forEach((point, index) => {
-        lines.push(`   Place ${index + 1} the tutor pointed at: “${point.phrase}” ${point.reason}`);
+        const place = point.phrase ? `“${point.phrase}” ` : "";
+        lines.push(`   Suggestion ${index + 1} from the tutor: ${place}${point.reason}`);
+        if (point.suggestion) {
+          lines.push(`      ${point.kind === "add" ? "Words it proposed adding" : "Wording it proposed instead"}: “${point.suggestion}”`);
+        }
       });
       if (entry.ruling?.trim()) lines.push(`   Whether the tutor was allowed to answer: ${entry.ruling.trim()}`);
       if (entry.rulingVerdict === "true") lines.push("   I chose not to see an answer.");
       if (entry.rulingVerdict === "false") lines.push("   I chose to see the answer anyway, and the restriction was lifted.");
       if (entry.nextAction.trim()) lines.push(`   Next action offered: ${entry.nextAction.trim()}`);
     }
-    if (entry.includeNote) {
+    if (entry.includeNote && hasSuggestions(entry)) {
+      (entry.points ?? []).forEach((point, index) => {
+        const note = pointNote(point);
+        const decision = point.disposition ? DECISION_LABEL[point.disposition] : "Not marked yet";
+        const placed = point.applied ? ", put into my page as the tutor worded it" : "";
+        lines.push(`   What I decided about suggestion ${index + 1}: ${decision}${placed}${note ? `. ${note}` : ""}`);
+      });
+      if (entry.changeNote.trim()) lines.push(`   Note: ${entry.changeNote.trim()}`);
+    } else if (entry.includeNote) {
       const decision = entry.disposition
         ? entry.disposition === "unused"
           ? "Didn’t use"

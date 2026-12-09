@@ -1,3 +1,4 @@
+import { decisionSummary, pointNote } from "@/lib/suggestions";
 import { formatWhen } from "@/lib/text";
 import { STEP_META, tutorSourceLabel, type LogEntry } from "@/lib/types";
 
@@ -17,12 +18,10 @@ export interface LogLine {
   outcomeLabel: string;
   /** What the writer chose when the tutor did not answer. Empty otherwise, or when they have not chosen. */
   choice: string;
-  /** What the writer marked the reply as: used, adapted, or not used. */
+  /** What the writer decided: one choice for the reply, or a count across its suggestions. */
   marked: string;
   note: string;
 }
-
-const MARKED = { used: "Used", adapted: "Adapted", unused: "Didn’t use" } as const;
 
 export function logLine(entry: LogEntry): LogLine {
   const stepLabel = STEP_META[entry.step].label;
@@ -45,7 +44,7 @@ export function logLine(entry: LogEntry): LogLine {
         : entry.rulingVerdict === "true"
           ? "You chose not to see an answer."
           : "",
-    marked: entry.disposition ? MARKED[entry.disposition] : "",
-    note: entry.changeNote.trim(),
+    marked: decisionSummary(entry),
+    note: [entry.changeNote.trim(), ...(entry.points ?? []).map(pointNote)].filter(Boolean).join(" "),
   };
 }

@@ -40,7 +40,7 @@ export interface TutorFeedback {
   feedback: string;
   why: string;
   nextAction: string;
-  /** Places in the page to look at, each with its reason. The built-in tutor gives none. */
+  /** Suggestions for the page, each with its place and reason. The built-in tutor gives none. */
   points?: TutorPoint[];
   ruling?: string;
   rulingAccepted?: boolean;

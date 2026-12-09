@@ -654,6 +654,35 @@ button.tutor-point[aria-current="true"] {
 .tutor-point.is-still {
   opacity: 0.75;
 }
+/* One suggestion: the place and reason, the words proposed, and the writer's choice. */
+.tutor-suggestion {
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: color-mix(in oklab, var(--background) 60%, transparent);
+  padding: 0.55rem 0.65rem 0.65rem;
+}
+.tutor-suggestion:has(button.tutor-point:hover),
+.tutor-suggestion:has(button.tutor-point[aria-current="true"]) {
+  border-color: var(--primary);
+}
+.tutor-suggestion[data-decision="unused"] > .tutor-point,
+.tutor-suggestion[data-decision="unused"] > .tutor-proposal {
+  opacity: 0.6;
+}
+.tutor-suggestion > .tutor-point {
+  border: 0;
+  border-radius: 0.4rem;
+  background: none;
+  padding: 0;
+}
+.tutor-proposal {
+  margin-top: 0.5rem;
+  border-left: 3px solid var(--primary);
+  border-radius: 0 0.5rem 0.5rem 0;
+  background: var(--card);
+  padding: 0.4rem 0.65rem 0.5rem;
+  overflow-wrap: anywhere;
+}
 .tutor-point-n {
   flex: none;
   min-width: 1.4rem;

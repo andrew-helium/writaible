@@ -28,6 +28,7 @@ import { WritingCompanion } from "@/components/writing-companion";
 import { projectWordCount } from "@/lib/project-data";
 import { nextReference, referenceSources, resolveReference } from "@/lib/reference";
 import { autoVersion, hasUnsavedChanges, saveVersion } from "@/lib/revisions";
+import { pointAnchor } from "@/lib/suggestions";
 import { createId, formatWhen } from "@/lib/text";
 import { cleanRepeats, repeatBounds, workflowCards } from "@/lib/workflow";
 import { cn } from "cn";
@@ -321,7 +322,7 @@ export function Workspace({ desk }: { desk: Desk }) {
   const highlights = hidden
     ? []
     : numbered
-      ? replyPoints.map((point) => point.phrase)
+      ? replyPoints.map(pointAnchor)
       : lastReply?.quotedPhrase
         ? [lastReply.quotedPhrase]
         : [];

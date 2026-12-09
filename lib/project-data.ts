@@ -11,7 +11,8 @@ import type {
   WorkflowCard,
   WorkflowRepeat,
 } from "@/lib/types";
-import { DEFAULT_TUTOR_ALLOWANCE, STEPS, TUTOR_FUNCTIONS, TUTOR_POINT_LIMIT, type TutorAllowance, type TutorFunctionId } from "@/lib/types";
+import { cleanPoint } from "@/lib/suggestions";
+import { DEFAULT_TUTOR_ALLOWANCE, STEPS, TUTOR_FUNCTIONS, TUTOR_POINT_LIMIT, type TutorAllowance, type TutorFunctionId, type TutorPoint } from "@/lib/types";
 import { MIND_LINK_LIMIT, cleanLinks } from "@/lib/mind-map";
 import { plainText } from "@/lib/rich-text";
 import { SECTION_NOTE_LIMIT, WORKFLOW_LIMIT, WORKFLOW_NOTE_LIMIT, cleanRepeats, isStepToken, workflowCards } from "@/lib/workflow";
@@ -214,15 +215,9 @@ function logEntry(value: unknown): LogEntry | null {
     draftExcerpt: asString(raw.draftExcerpt),
     quotedPhrase: asString(raw.quotedPhrase),
     points: (Array.isArray(raw.points) ? raw.points : [])
-      .filter(
-        (item): item is { phrase: string; reason: string } =>
-          Boolean(item) &&
-          typeof item === "object" &&
-          typeof (item as { phrase?: unknown }).phrase === "string" &&
-          typeof (item as { reason?: unknown }).reason === "string",
-      )
-      .slice(0, TUTOR_POINT_LIMIT)
-      .map((item) => ({ phrase: item.phrase.slice(0, 320), reason: item.reason.slice(0, 500) })),
+      .map(cleanPoint)
+      .filter((item): item is TutorPoint => item !== null)
+      .slice(0, TUTOR_POINT_LIMIT),
     response: asString(raw.response),
     why: asString(raw.why),
     nextAction: asString(raw.nextAction),

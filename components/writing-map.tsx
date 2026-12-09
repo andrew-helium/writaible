@@ -111,16 +111,16 @@ export function WritingMap() {
             </button>
             .
           </p>
-          <p className="mt-3 text-sm leading-6 text-muted-foreground">
-            These answers help tailor our writing tutor to your needs.
-          </p>
           {ready ? (
             <div className="mt-8">
               <h2 className="serif text-2xl leading-tight">What are you writing for?</h2>
               <p className="mt-2 text-sm leading-6">{project.writingFor}</p>
               <h2 className="serif mt-6 text-2xl leading-tight">What would you like help on?</h2>
               <p className="mt-2 text-sm leading-6">{project.helpOn}</p>
-              <div className="mt-6 flex flex-wrap gap-2">
+              <p className="mt-6 text-sm leading-6 text-muted-foreground">
+                These answers help tailor our writing tutor to your needs.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
                 <Button type="button" variant="outline" onClick={() => setPrompt("questions")}>
                   Edit answers
                 </Button>
@@ -166,7 +166,6 @@ export function WritingMap() {
               <DialogTitle className="serif pr-8 text-3xl leading-tight font-normal">
                 <label htmlFor="writing-for">What are you writing for?</label>
               </DialogTitle>
-              <DialogDescription>These answers help tailor our writing tutor to your needs.</DialogDescription>
             </DialogHeader>
             <Textarea
               id="writing-for"
@@ -196,7 +195,7 @@ export function WritingMap() {
               className="prompt-answer field-sizing-fixed"
               onChange={(event) => setAnswer("helpOn", event.target.value)}
             />
-            <p id="intake-hint" className="sr-only">
+            <p id="intake-hint" className="text-sm leading-6 text-muted-foreground">
               These answers help tailor our writing tutor to your needs.
             </p>
             {nudge ? (

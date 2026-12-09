@@ -65,7 +65,7 @@ export function SettingsSheet({
         return;
       }
       setApiKey("");
-      setStatus({ configured: true, model: body.model || status?.model || "gemini-3.5-flash" });
+      setStatus({ configured: true, model: body.model || status?.model || "gemini-3.1-flash-lite" });
       setNotice("Saved in .env.local on this computer. The key is not stored in the browser. Restart the dev server if a tutor request still uses the built-in tutor.");
     } catch {
       setNotice("The key could not be saved.");

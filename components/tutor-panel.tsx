@@ -9,6 +9,8 @@ import { findCitations, matchingSource, missingFields } from "@/lib/citations";
 import type { TutorFeedback } from "@/lib/offline-tutor";
 import { HELP_CHIPS, type Disposition, type LogEntry, type StepKey, type TutorFunctionId } from "@/lib/types";
 import { plainText } from "@/lib/rich-text";
+import { chooseSuggestion, type SuggestionOutcome } from "@/lib/apply-suggestion";
+import { notePoint, pointAnchor, proposalLabel } from "@/lib/suggestions";
 import { createId, excerpt } from "@/lib/text";
 import { showOffloadingWarning } from "@/lib/tutor-allowance";
 import { writerNotesFrom } from "@/lib/writer-guidance";
@@ -19,6 +21,25 @@ type TutorOk = {
   notice: string;
   feedback: TutorFeedback;
 };
+
+const CHOICES: [Disposition, string][] = [
+  ["used", "Use"],
+  ["adapted", "Adapt"],
+  ["unused", "Don’t use"],
+];
+
+/** The three choices for one suggestion. Choosing the one already chosen clears it. */
+function Decide({ name, value, onChoose }: { name: string; value: Disposition | null | undefined; onChoose: (value: Disposition) => void }) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label={name}>
+      {CHOICES.map(([id, label]) => (
+        <Button key={id} type="button" size="sm" variant={value === id ? "default" : "outline"} aria-pressed={value === id} onClick={() => onChoose(id)}>
+          {label}
+        </Button>
+      ))}
+    </div>
+  );
+}
 
 function feedbackFrom(entry: LogEntry | undefined): TutorFeedback | null {
   if (!entry) return null;
@@ -73,6 +94,8 @@ export function TutorPanel({
   const [feedback, setFeedback] = useState<TutorFeedback | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  // What happened to the page the last time a suggestion was decided on, said beside that suggestion.
+  const [applyNote, setApplyNote] = useState<{ id: string; index: number; outcome: SuggestionOutcome } | null>(null);
 
   if (loadedKey !== targetKey) {
     setLoadedKey(targetKey);
@@ -213,27 +236,46 @@ export function TutorPanel({
     if (lift) void ask(lift);
   }
 
+  /** The choice for a reply that came with no separate suggestions. Choosing it again clears it. */
   function mark(disposition: Disposition) {
     if (!activeId) return;
     update((current) => ({
       ...current,
       log: current.log.map((entry) =>
-        entry.id === activeId ? { ...entry, disposition, afterText: draft, changeNote: note } : entry,
+        entry.id === activeId
+          ? { ...entry, disposition: entry.disposition === disposition ? null : disposition, afterText: draft, changeNote: note }
+          : entry,
       ),
     }));
   }
 
+  /** The choice for one suggestion of the reply. Use puts its proposed words into the page. */
+  function markPoint(index: number, disposition: Disposition) {
+    if (!activeId) return;
+    const context = { draft, now: new Date().toISOString(), versionId: createId("rev") };
+    // Worked out from the project as it is shown, to say what happened; the saved change is made from the stored one.
+    setApplyNote({ id: activeId, index, outcome: chooseSuggestion(project, activeId, index, disposition, context).outcome });
+    update((current) => chooseSuggestion(current, activeId, index, disposition, context).project);
+  }
+
+  function writePointNote(index: number, value: string) {
+    if (!activeId) return;
+    update((current) => ({
+      ...current,
+      log: current.log.map((entry) => (entry.id === activeId ? notePoint(entry, index, value, draft) : entry)),
+    }));
+  }
+
   const active = project.log.find((entry) => entry.id === activeId);
-  const points = feedback?.points ?? [];
+  // The saved entry holds what the writer decided about each suggestion.
+  const points = active?.points ?? feedback?.points ?? [];
+  const placed = points.some((point) => point.phrase);
   // The tutor held this one back because of the functions in Settings.
   const unanswered = Boolean(feedback?.ruling) && !feedback?.rulingAccepted;
 
   return (
-    <section aria-labelledby="tutor-heading">
-      <h2 id="tutor-heading" className="serif text-2xl">
-        Tutor
-      </h2>
-      <p className="mt-1 text-xs leading-6 text-muted-foreground">
+    <div>
+      <p className="text-xs leading-6 text-muted-foreground">
         {showOffloadingWarning(project.tutorAllowance)
           ? "Settings decides which kinds of help it may generate."
           : "It can look at wording. Claims, structure, and reasoning stay with you."}
@@ -286,35 +328,41 @@ export function TutorPanel({
           {points.length > 0 ? (
             <div className="mt-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="kicker">Places to look</p>
-                <button
-                  type="button"
-                  className="text-xs text-muted-foreground underline underline-offset-4"
-                  aria-pressed={marksHidden}
-                  onClick={() => onHideMarks(!marksHidden)}
-                >
-                  {marksHidden ? "Show highlights" : "Hide highlights"}
-                </button>
+                <p className="kicker">Suggestions</p>
+                {placed ? (
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground underline underline-offset-4"
+                    aria-pressed={marksHidden}
+                    onClick={() => onHideMarks(!marksHidden)}
+                  >
+                    {marksHidden ? "Show highlights" : "Hide highlights"}
+                  </button>
+                ) : null}
               </div>
               <ol className="tutor-points">
                 {points.map((point, index) => {
-                  const present = draft.includes(point.phrase);
+                  const anchor = pointAnchor(point);
+                  const present = Boolean(anchor) && draft.includes(anchor);
+                  const changed = Boolean(anchor) && !present;
+                  const outcome = applyNote && applyNote.id === activeId && applyNote.index === index ? applyNote.outcome : null;
+                  const noteId = `tutor-point-note-${index}`;
                   const body = (
                     <>
                       <span className="tutor-point-n" aria-hidden="true">
                         {index + 1}
                       </span>
                       <span className="min-w-0">
-                        <span className="tutor-point-quote">“{point.phrase}”</span>
-                        <span className="mt-1 block text-sm leading-6">{point.reason}</span>
-                        {present ? null : (
+                        {point.phrase ? <span className="tutor-point-quote">“{point.phrase}”</span> : null}
+                        <span className={`block text-sm leading-6 ${point.phrase ? "mt-1" : ""}`}>{point.reason}</span>
+                        {changed ? (
                           <span className="mt-1 block text-xs text-muted-foreground">You have changed this wording since.</span>
-                        )}
+                        ) : null}
                       </span>
                     </>
                   );
                   return (
-                    <li key={`${index}-${point.phrase}`}>
+                    <li key={`${index}-${point.phrase}`} className="tutor-suggestion" data-decision={point.disposition}>
                       {present && !marksHidden ? (
                         <button
                           type="button"
@@ -325,14 +373,47 @@ export function TutorPanel({
                           {body}
                         </button>
                       ) : (
-                        <div className="tutor-point is-still">{body}</div>
+                        <div className={`tutor-point ${changed ? "is-still" : ""}`}>{body}</div>
                       )}
+                      {point.suggestion ? (
+                        <div className="tutor-proposal">
+                          <p className="kicker">{proposalLabel(point)}</p>
+                          <p className="serif mt-1 text-base leading-7">{point.suggestion}</p>
+                        </div>
+                      ) : null}
+                      <Decide name={`Suggestion ${index + 1}`} value={point.disposition} onChoose={(value) => markPoint(index, value)} />
+                      <p className={point.applied || outcome === "missing" || outcome === "kept" || outcome === "reverted" ? "mt-1.5 text-xs leading-5 text-muted-foreground" : "sr-only"} role="status">
+                        {point.applied
+                          ? "These words are in your page now. Choose Use again, or Don’t use, to take them back out."
+                          : outcome === "missing"
+                            ? "This place is no longer in your page, so nothing was changed. You can still type the words in yourself."
+                            : outcome === "kept"
+                              ? "You have changed these words since they were put in, so they were left as they are."
+                              : outcome === "reverted"
+                                ? "The words were taken back out of your page."
+                                : ""}
+                      </p>
+                      {point.disposition === "adapted" ? (
+                        <>
+                          <label className="mt-2 block text-xs" htmlFor={noteId}>
+                            What you changed
+                          </label>
+                          <Textarea
+                            id={noteId}
+                            value={point.note ?? ""}
+                            className="mt-1 min-h-12"
+                            onChange={(event) => writePointNote(index, event.target.value)}
+                          />
+                        </>
+                      ) : null}
                     </li>
                   );
                 })}
               </ol>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                Each place is highlighted with its number in the page. Choose one to jump to it.
+                Decide on each suggestion separately.
+                {points.some((point) => point.suggestion) ? " Use puts the suggested words into your page." : ""}
+                {placed ? " A highlighted place has the same number in the page. Choose it to jump there." : ""}
               </p>
             </div>
           ) : null}
@@ -380,40 +461,30 @@ export function TutorPanel({
               ) : null}
             </details>
           ) : null}
-          {unanswered ? null : (
+          {unanswered || points.length > 0 ? null : (
+            // A reply with no separate suggestions is decided on as a whole.
             <>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button type="button" size="sm" onClick={() => mark("used")}>
-                  Used
-                </Button>
-                <Button type="button" size="sm" variant="outline" onClick={() => mark("adapted")}>
-                  Adapt
-                </Button>
-                <Button type="button" size="sm" variant="ghost" onClick={() => mark("unused")}>
-                  Didn’t use
-                </Button>
-              </div>
-              <label className="mt-3 block text-xs" htmlFor="tutor-note">
-                What you changed, checked, or decided
-              </label>
-              <Textarea
-                id="tutor-note"
-                value={note}
-                className="mt-1 min-h-16"
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setNote(value);
-                  if (!activeId) return;
-                  update((current) => ({
-                    ...current,
-                    log: current.log.map((entry) => (entry.id === activeId ? { ...entry, changeNote: value, afterText: draft } : entry)),
-                  }));
-                }}
-              />
-              {active?.disposition ? (
-                <p className="mt-2 text-xs text-muted-foreground">
-                  Marked {active.disposition === "unused" ? "didn’t use" : active.disposition}. You can change this in the full AI use log.
-                </p>
+              <Decide name="What you did with this reply" value={active?.disposition} onChoose={mark} />
+              {active?.disposition === "adapted" ? (
+                <>
+                  <label className="mt-2 block text-xs" htmlFor="tutor-note">
+                    What you changed
+                  </label>
+                  <Textarea
+                    id="tutor-note"
+                    value={note}
+                    className="mt-1 min-h-12"
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setNote(value);
+                      if (!activeId) return;
+                      update((current) => ({
+                        ...current,
+                        log: current.log.map((entry) => (entry.id === activeId ? { ...entry, changeNote: value, afterText: draft } : entry)),
+                      }));
+                    }}
+                  />
+                </>
               ) : null}
             </>
           )}
@@ -421,6 +492,6 @@ export function TutorPanel({
         </article>
       ) : null}
       <UseLog variant="card" className="mt-5 border-t border-border pt-4" />
-    </section>
+    </div>
   );
 }
