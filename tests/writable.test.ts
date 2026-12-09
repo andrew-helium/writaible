@@ -15,6 +15,8 @@ import { geminiEndpoint, geminiGenerate, geminiModel, geminiModels, geminiReques
 import { offlineTutor } from "../lib/offline-tutor";
 import { emptyProject, normalizeProject, sampleProject } from "../lib/project-data";
 import { sampleEssayProject } from "../lib/sample-essay";
+import { DEFAULT_EXPORT_OPTIONS, buildExport, exportClipboardHtml, exportFileBase, exportPage, referenceEntries, referenceHeading } from "../lib/export";
+import { docxParts, exportDocx, parseHtml, zipStore } from "../lib/export-docx";
 import {
   COMPANION_ITEMS,
   SECTION_STARS,
@@ -1941,5 +1943,187 @@ describe("putting a suggestion into the page", () => {
     const saved = normalizeProject(JSON.parse(JSON.stringify(used)));
     assert.equal(saved.log[0].points?.[0].applied, true);
     assert.match(buildDisclosure(saved, [{ ...saved.log[0], includeNote: true }]), /suggestion 1: Used, put into my page as the tutor worded it/);
+  });
+});
+
+describe("exporting the finished piece", () => {
+  it("puts the title, the sections with words in them, and the sources together", () => {
+    const project = sampleEssayProject();
+    const piece = buildExport(project, DEFAULT_EXPORT_OPTIONS);
+    assert.equal(piece.title, "Sample: Should school start later?");
+    assert.equal(piece.fileBase, "sample-should-school-start-later");
+    assert.equal(piece.style, "APA");
+    assert.ok(piece.words > 300);
+    assert.ok(piece.text.startsWith("Sample: Should school start later?\n\nIntroduction\n\nSince the beginning of time"));
+    assert.match(piece.html, /^<p data-role="title">Sample: Should school start later\?<\/p>\n<h2 data-role="heading">Introduction<\/h2>/);
+    // The sources come last, alphabetical, under the name the style gives the list.
+    const entries = referenceEntries(project);
+    assert.equal(entries.length, project.sources.length);
+    assert.deepEqual(entries, [...entries].sort((a, b) => a.localeCompare(b)));
+    assert.ok(piece.text.trimEnd().endsWith(entries[entries.length - 1]));
+    assert.match(piece.text, /\n\nReferences\n\nAmerican Academy of Pediatrics\./);
+    assert.equal(piece.html.match(/data-role="reference"/g)?.length, entries.length);
+
+    // Each part can be left out.
+    const bare = buildExport(project, { title: false, headings: false, references: false });
+    assert.ok(bare.text.startsWith("Since the beginning of time"));
+    assert.doesNotMatch(bare.html, /data-role/);
+    assert.doesNotMatch(bare.text, /References/);
+    assert.equal(bare.words, piece.words);
+
+    // An empty section is skipped, heading and all, and a missing title has a stand-in.
+    const thin = { ...project, title: "  ", drafts: { ...project.drafts, sec_sleep: "<p><br></p>" }, sources: [] };
+    const short = buildExport(thin, DEFAULT_EXPORT_OPTIONS);
+    assert.equal(short.title, "Untitled");
+    assert.equal(short.fileBase, "untitled");
+    assert.doesNotMatch(short.text, /Why teens are tired/);
+    assert.doesNotMatch(short.text, /References/);
+    assert.equal(buildExport({ ...project, drafts: {} }, { title: false, headings: true, references: false }).words, 0);
+  });
+
+  it("names the list of sources and the file by the style and the title", () => {
+    assert.equal(referenceHeading("APA"), "References");
+    assert.equal(referenceHeading("MLA"), "Works Cited");
+    assert.equal(referenceHeading("Chicago"), "Bibliography");
+    assert.equal(exportFileBase("Café “Révolution”: a history / part 2"), "cafe-revolution-a-history-part-2");
+    assert.equal(exportFileBase("???"), "writing");
+    assert.ok(exportFileBase("word ".repeat(40)).length <= 60);
+    assert.doesNotMatch(exportFileBase("word ".repeat(40)), /-$/);
+  });
+
+  it("keeps formatted and plain pages, and scales sizes chosen on the page", () => {
+    const project = {
+      ...emptyProject(),
+      title: "Sizes <and> marks",
+      sections: [
+        { id: "a", title: "One & two", note: "" },
+        { id: "b", title: "", note: "" },
+      ],
+      drafts: {
+        a: '<p style="text-indent: 0.5in">Normal and <span style="font-size: 24px">large</span>, with 18px left alone in the words.</p>',
+        b: "First plain paragraph.\nSecond line.\n\nSecond paragraph, 5 > 3.",
+      },
+    };
+    const cleaned: string[] = [];
+    const piece = buildExport(project, DEFAULT_EXPORT_OPTIONS, (html) => {
+      cleaned.push(html);
+      return html;
+    });
+    assert.equal(cleaned.length, 2);
+    assert.match(piece.html, /<p data-role="title">Sizes &lt;and&gt; marks<\/p>/);
+    assert.match(piece.html, /<h2 data-role="heading">One &amp; two<\/h2>/);
+    assert.match(piece.html, /font-size: 16pt">large/);
+    assert.match(piece.html, /with 18px left alone in the words/);
+    assert.match(piece.html, /<p>First plain paragraph\.<br>Second line\.<\/p><p>Second paragraph, 5 &gt; 3\.<\/p>/);
+    assert.equal(piece.words, 20);
+
+    const page = exportPage(piece);
+    assert.ok(page.startsWith("<!DOCTYPE html>"));
+    assert.match(page, /<title>Sizes &lt;and&gt; marks<\/title>/);
+    assert.match(page, /font-size: 12pt; line-height: 2/);
+    assert.match(page, /@page \{ size: letter; margin: 1in; \}/);
+    // MLA and Chicago leave the title plain. APA makes it bold.
+    assert.match(page, /p\[data-role='title'\] \{[^}]*font-weight: normal/);
+    assert.match(exportPage({ ...piece, style: "APA" }), /p\[data-role='title'\] \{[^}]*font-weight: bold/);
+
+    // A paste drops the style sheet, so the clipboard copy carries its layout on each element.
+    const pasted = exportClipboardHtml({ ...piece, html: `${piece.html}\n<p data-role="references-title">Works Cited</p>\n<p data-role="reference">Author. Title.</p>` });
+    assert.ok(pasted.startsWith(`<div style="font-family: 'Times New Roman', Times, serif; font-size: 12pt; line-height: 2`));
+    assert.match(pasted, /<p style="margin: 0; text-align: center; font-weight: normal">Sizes &lt;and&gt; marks<\/p>/);
+    assert.match(pasted, /<h2 style="margin: 0; font-size: 12pt; font-weight: bold">One &amp; two<\/h2>/);
+    assert.match(pasted, /<p style="margin: 0; padding-left: 0\.5in; text-indent: -0\.5in">Author\. Title\.<\/p>/);
+    assert.doesNotMatch(pasted, /data-role|<style/);
+  });
+
+  it("reads the page's HTML, closing what was left open", () => {
+    const tree = parseHtml('<p class="a" data-x=\'1 &amp; 2\'>One <b>two<i>three</b> four<p>Five<br>six &lt;&#233;&#x1F600;&gt;');
+    assert.equal(tree.children.length, 2);
+    const [first, second] = tree.children;
+    assert.ok(typeof first !== "string" && typeof second !== "string");
+    assert.equal(first.tag, "p");
+    assert.deepEqual(first.attrs, { class: "a", "data-x": "1 & 2" });
+    assert.equal(second.children[2], "six <é😀>");
+  });
+
+  it("writes a Word document the app's own reader can open again", () => {
+    const html = [
+      '<p data-role="title">A &amp; B</p>',
+      '<h2 data-role="heading">Part one</h2>',
+      '<h2 style="text-align: center">A heading typed on the page</h2>',
+      '<p style="text-indent: 0.5in; line-height: 1.5">Plain, <b>bold</b>, <i>italic</i>, <u>under</u>, <s>struck</s>, x<sup>2</sup>, H<sub>2</sub>O, <span style="color: rgb(200, 0, 0)">red</span>, <span style="font-size: 16pt; font-family: Arial, sans-serif">big</span>, and a <a href="https://example.org/a?b=1&amp;c=2">link</a>.</p>',
+      '<p style="text-align: right">Right<br>aligned</p>',
+      "<ul><li>Bullet<ul><li>Nested</li></ul></li></ul><ol><li>First</li><li>Second</li></ol><p>Between</p><ol><li>Again</li></ol>",
+      "<blockquote>Quoted</blockquote><hr>",
+      '<table><tbody><tr><th>Head</th><td>Cell</td></tr><tr><td colspan="2">Wide</td></tr></tbody></table>',
+      '<p>Picture <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAGCAYAAAD68A/GAAAAFElEQVR42mP8z8Dwn4EIwDiqkL4KAV6sC/3mOkqvAAAAAElFTkSuQmCC" alt="Ten by six"></p>',
+      '<p data-role="references-title">References</p>',
+      '<p data-role="reference">Author, A. (2020). Title.</p>',
+    ].join("\n");
+    const piece = { title: "A & B", fileBase: "a-b", style: "APA" as const, html, text: "", words: 0 };
+    const parts = docxParts(piece);
+    const body = String(parts["word/document.xml"]);
+    // Well-formed: every tag that opens is closed, in order.
+    for (const [name, part] of Object.entries(parts)) {
+      if (typeof part !== "string") continue;
+      const open: string[] = [];
+      for (const tag of part.matchAll(/<(\/?)([A-Za-z][\w:.]*)(?:\s[^<>]*?)?(\/?)>/g)) {
+        if (tag[3]) continue;
+        if (tag[1]) assert.equal(open.pop(), tag[2], `${name}: </${tag[2]}> closes the wrong tag`);
+        else open.push(tag[2]);
+      }
+      assert.deepEqual(open, [], `${name}: tags left open`);
+    }
+    assert.match(body, /<w:pStyle w:val="Title"\/>.*?<w:t xml:space="preserve">A &amp; B<\/w:t>/);
+    assert.match(body, /<w:pStyle w:val="SectionHeading"\/>/);
+    assert.match(body, /<w:pStyle w:val="Heading2"\/><w:spacing w:after="0"\/><w:jc w:val="center"\/>/);
+    assert.match(body, /<w:spacing w:after="0" w:line="360" w:lineRule="auto"\/><w:ind w:left="0" w:firstLine="720"\/>/);
+    assert.match(body, /<w:rPr><w:rFonts w:ascii="Arial"[^>]*\/><w:sz w:val="32"\/><w:szCs w:val="32"\/><\/w:rPr><w:t xml:space="preserve">big<\/w:t>/);
+    assert.match(body, /<w:color w:val="C80000"\/>/);
+    assert.match(body, /<w:hyperlink r:id="rLink1">/);
+    assert.match(String(parts["word/_rels/document.xml.rels"]), /Target="https:\/\/example\.org\/a\?b=1&amp;c=2" TargetMode="External"/);
+    // Bullets share one list. Each numbered list has its own, so each starts at 1.
+    assert.deepEqual([...body.matchAll(/<w:ilvl w:val="(\d)"\/><w:numId w:val="(\d)"\/>/g)].map((match) => `${match[2]}.${match[1]}`), ["1.0", "1.1", "2.0", "2.0", "3.0"]);
+    assert.match(String(parts["word/numbering.xml"]), /<w:num w:numId="3">/);
+    assert.match(body, /<w:gridSpan w:val="2"\/>/);
+    assert.match(body, /<wp:extent cx="95250" cy="57150"\/>/);
+    assert.ok(parts["word/media/image1.png"] instanceof Uint8Array);
+    // The sources start a new page, each with a hanging indent.
+    assert.match(body, /<w:pStyle w:val="ReferencesTitle"\/><w:pageBreakBefore\/>/);
+    assert.match(body, /<w:ind w:left="720" w:hanging="720"\/><\/w:pPr><w:r><w:t xml:space="preserve">Author, A\. \(2020\)\. Title\.<\/w:t>/);
+    assert.match(String(parts["word/styles.xml"]), /w:ascii="Times New Roman".*<w:sz w:val="24"\/>.*w:line="480"/);
+
+    const file = Buffer.from(exportDocx(piece));
+    assert.equal(file.readUInt32LE(0), 0x04034b50);
+    const text = docxToText(file) ?? "";
+    for (const words of ["A & B", "Part one", "Plain, bold, italic, under, struck, x2, H2O, red, big, and a link.", "Nested", "Again", "Quoted", "Wide", "Author, A. (2020). Title."]) {
+      assert.ok(text.includes(words), `missing: ${words}`);
+    }
+    const back = docxToHtml(file) ?? "";
+    assert.match(back, /<strong>bold<\/strong>, <em>italic<\/em>, <u>under<\/u>, <s>struck<\/s>, x<sup>2<\/sup>, H<sub>2<\/sub>O/);
+    assert.match(back, /<a href="https:\/\/example\.org\/a\?b=1&amp;c=2">link<\/a>/);
+    assert.match(back, /<ul><li>Bullet<ul><li>Nested<\/li><\/ul><\/li><\/ul><ol><li>First<\/li><li>Second<\/li><\/ol>/);
+
+    // The whole sample essay makes a document with every paragraph in it.
+    const sample = buildExport(sampleEssayProject(), DEFAULT_EXPORT_OPTIONS);
+    const sampleText = docxToText(Buffer.from(exportDocx(sample))) ?? "";
+    assert.ok(sampleText.includes("Since the beginning of time, teenagers have been tired."));
+    assert.ok(sampleText.includes("Hopefully the school board will think about this issue and do the right thing."));
+    assert.ok(sampleText.includes("American Academy of Pediatrics. (2014)."));
+  });
+
+  it("stores files in a zip with the right sizes and checksums", () => {
+    const zip = Buffer.from(zipStore({ "a.txt": "hello", "dir/b.bin": new Uint8Array([1, 2, 3]) }));
+    assert.equal(zip.readUInt32LE(0), 0x04034b50);
+    // The checksum of "hello" is a known value.
+    assert.equal(zip.readUInt32LE(14), 0x3610a686);
+    assert.equal(zip.readUInt32LE(18), 5);
+    assert.equal(zip.toString("utf8", 30, 35), "a.txt");
+    assert.equal(zip.toString("utf8", 35, 40), "hello");
+    const end = zip.length - 22;
+    assert.equal(zip.readUInt32LE(end), 0x06054b50);
+    assert.equal(zip.readUInt16LE(end + 10), 2);
+    const directory = zip.readUInt32LE(end + 16);
+    assert.equal(zip.readUInt32LE(directory), 0x02014b50);
+    assert.equal(directory + zip.readUInt32LE(end + 12), end);
   });
 });
