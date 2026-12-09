@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { History, Plus, Save, X } from "lucide-react";
 import { EditHistory } from "@/components/edit-history";
+import { ExportDialog } from "@/components/export-dialog";
 import { DeskWorkspace, useDeskLayout, type DeskCardSpec } from "@/components/desk-workspace";
 import { FormatShelf } from "@/components/format-shelf";
 import { MindMap } from "@/components/mind-map";
@@ -139,6 +140,7 @@ export function Workspace({ desk }: { desk: Desk }) {
   const [sheet, setSheet] = useState<SheetName>(null);
   const [sheetToken, setSheetToken] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const section = desk.kind === "section" ? project.sections.find((item) => item.id === desk.sectionId) : undefined;
   const missingSection = desk.kind === "section" && !section;
@@ -342,6 +344,8 @@ export function Workspace({ desk }: { desk: Desk }) {
       }
     }
   }
+  // The last step has no step after it, so its Next button offers the finished piece to take away.
+  const lastStep = here >= 0 && !nextStep;
   const nextHref = nextStep ? STEP_HREFS[nextStep] : "/";
   const nextLabel = nextStep ? `Next: ${STEP_META[nextStep].label}` : "Project home";
 
@@ -433,9 +437,18 @@ export function Workspace({ desk }: { desk: Desk }) {
               {desk.kind === "format" ? <p className="mt-1 text-sm">Style: {project.style}</p> : null}
             </div>
           </div>
-          <Link href={nextHref} className={cn(buttonVariants({ size: "lg" }), "h-12 px-6 text-base")}>
-            {nextLabel}
-          </Link>
+          {lastStep ? (
+            <>
+              <Button type="button" size="lg" className="h-12 px-6 text-base" onClick={() => setExportOpen(true)}>
+                Next: Export
+              </Button>
+              <ExportDialog open={exportOpen} onOpenChange={setExportOpen} />
+            </>
+          ) : (
+            <Link href={nextHref} className={cn(buttonVariants({ size: "lg" }), "h-12 px-6 text-base")}>
+              {nextLabel}
+            </Link>
+          )}
         </div>
         <div className="mb-4 flex flex-wrap gap-2">
           <div className="flex flex-wrap items-center gap-2">
