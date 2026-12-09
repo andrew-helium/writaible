@@ -11,8 +11,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { buildDisclosure } from "@/lib/disclosure";
 import { joinedDraft } from "@/lib/project-data";
 import { plainText } from "@/lib/rich-text";
+import { decidePoint, hasSuggestions, notePoint, proposalLabel } from "@/lib/suggestions";
 import { STEP_META, STEPS, tutorSourceLabel, type Disposition, type LogEntry, type StepKey } from "@/lib/types";
 import { createId, formatWhen } from "@/lib/text";
+
+const CHOICES = [
+  ["used", "Used"],
+  ["adapted", "Adapted"],
+  ["unused", "Didn’t use"],
+] as const;
 
 function textNow(entry: LogEntry, project: ReturnType<typeof useProject>["project"]) {
   if (entry.sectionId && entry.sectionId !== "whole" && typeof project.drafts[entry.sectionId] === "string") {
@@ -107,47 +114,107 @@ export function LogBook() {
                   {entry.draftExcerpt ? <p className="mt-2 text-sm leading-6 text-muted-foreground">Excerpt: {entry.draftExcerpt}</p> : null}
                   {entry.response ? <p className="mt-2 text-sm leading-6">{entry.response}</p> : null}
                   {entry.nextAction ? <p className="mt-2 text-sm leading-6">Next: {entry.nextAction}</p> : null}
-                  <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="What you did with this note">
-                    {(
-                      [
-                        ["used", "Used"],
-                        ["adapted", "Adapted"],
-                        ["unused", "Didn’t use"],
-                      ] as const
-                    ).map(([value, label]) => (
-                      <Button
-                        key={value}
-                        type="button"
-                        size="sm"
-                        variant={entry.disposition === value ? "default" : "outline"}
-                        aria-pressed={entry.disposition === value}
-                        onClick={() =>
+                  {hasSuggestions(entry) ? (
+                    // Each suggestion of the reply is decided on its own.
+                    <ol className="tutor-points mt-3">
+                      {(entry.points ?? []).map((point, index) => (
+                        <li key={`${index}-${point.phrase}`} className="tutor-suggestion" data-decision={point.disposition}>
+                          <div className="tutor-point">
+                            <span className="tutor-point-n" aria-hidden="true">
+                              {index + 1}
+                            </span>
+                            <span className="min-w-0">
+                              {point.phrase ? <span className="tutor-point-quote">“{point.phrase}”</span> : null}
+                              <span className={`block text-sm leading-6 ${point.phrase ? "mt-1" : ""}`}>{point.reason}</span>
+                            </span>
+                          </div>
+                          {point.suggestion ? (
+                            <div className="tutor-proposal">
+                              <p className="kicker">{proposalLabel(point)}</p>
+                              <p className="serif mt-1 text-base leading-7">{point.suggestion}</p>
+                            </div>
+                          ) : null}
+                          <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label={`What you did with suggestion ${index + 1}`}>
+                            {CHOICES.map(([value, label]) => (
+                              <Button
+                                key={value}
+                                type="button"
+                                size="sm"
+                                variant={point.disposition === value ? "default" : "outline"}
+                                aria-pressed={point.disposition === value}
+                                // Words the tutor card put into the page are taken out there, not from this record.
+                                disabled={point.applied === true}
+                                onClick={() => patch(entry.id, (item) => decidePoint(item, index, value, textNow(item, project)))}
+                              >
+                                {label}
+                              </Button>
+                            ))}
+                          </div>
+                          {point.applied ? (
+                            <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
+                              Put into your page as the tutor worded it. To take it back out, use the tutor card on that page.
+                            </p>
+                          ) : null}
+                          {point.disposition === "adapted" ? (
+                            <>
+                              <label className="mt-2 block text-sm" htmlFor={`note-${entry.id}-${index}`}>
+                                What you changed
+                              </label>
+                              <Textarea
+                                id={`note-${entry.id}-${index}`}
+                                value={point.note ?? ""}
+                                className="mt-1"
+                                onChange={(event) =>
+                                  patch(entry.id, (item) => notePoint(item, index, event.target.value, item.afterText || textNow(item, project)))
+                                }
+                              />
+                            </>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="What you did with this note">
+                      {CHOICES.map(([value, label]) => (
+                        <Button
+                          key={value}
+                          type="button"
+                          size="sm"
+                          variant={entry.disposition === value ? "default" : "outline"}
+                          aria-pressed={entry.disposition === value}
+                          onClick={() =>
+                            patch(entry.id, (item) => ({
+                              ...item,
+                              disposition: value as Disposition,
+                              afterText: textNow(item, project),
+                            }))
+                          }
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                  {/* The note is for an entry the writer reported themselves, one marked adapted, or one that already has a note. */}
+                  {entry.source === "self" || entry.changeNote || (!hasSuggestions(entry) && entry.disposition === "adapted") ? (
+                    <>
+                      <label className="mt-3 block text-sm" htmlFor={`note-${entry.id}`}>
+                        {entry.source === "self" ? "What you changed, checked, or decided" : "What you changed"}
+                      </label>
+                      <Textarea
+                        id={`note-${entry.id}`}
+                        value={entry.changeNote}
+                        className="mt-1"
+                        onChange={(event) =>
                           patch(entry.id, (item) => ({
                             ...item,
-                            disposition: value as Disposition,
-                            afterText: textNow(item, project),
+                            changeNote: event.target.value,
+                            afterText: item.afterText || textNow(item, project),
                           }))
                         }
-                      >
-                        {label}
-                      </Button>
-                    ))}
-                  </div>
-                  <label className="mt-3 block text-sm" htmlFor={`note-${entry.id}`}>
-                    What you changed, checked, or decided
-                  </label>
-                  <Textarea
-                    id={`note-${entry.id}`}
-                    value={entry.changeNote}
-                    className="mt-1"
-                    onChange={(event) =>
-                      patch(entry.id, (item) => ({
-                        ...item,
-                        changeNote: event.target.value,
-                        afterText: item.afterText || textNow(item, project),
-                      }))
-                    }
-                  />
+                      />
+                    </>
+                  ) : null}
                   <details className="mt-3">
                     <summary className="cursor-pointer text-sm">Before and after</summary>
                     <div className="mt-2 grid gap-3 md:grid-cols-2">

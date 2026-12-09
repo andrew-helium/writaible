@@ -53,8 +53,11 @@ import {
 } from "../lib/revisions";
 import { offlineStructure, sanitizeStructure, structureMessages } from "../lib/structure";
 import { highlightHtml, locatePhrase } from "../lib/text";
-import { TUTOR_SCHEMA, parseModelJson, sanitizeFeedback, sanitizePoints, tutorMessages } from "../lib/tutor-prompt";
+import { TUTOR_SCHEMA, knownMaterials, parseModelJson, sanitizeFeedback, sanitizePoints, tutorMessages } from "../lib/tutor-prompt";
 import { logLine } from "../lib/use-log";
+import { cleanPoint, decidePoint, decisionSummary, mayPropose, notePoint, pointNote, proposalLabel } from "../lib/suggestions";
+import { writerNotesFrom } from "../lib/writer-guidance";
+import { applySuggestion, chooseSuggestion, insertInPage, removeFromPage, replaceInPage, revertSuggestion } from "../lib/apply-suggestion";
 import { allowanceInstructions, showOffloadingWarning, tutorDecision, unansweredTitle } from "../lib/tutor-allowance";
 import { DEFAULT_TUTOR_ALLOWANCE, HELP_CHIPS, TUTOR_FUNCTIONS } from "../lib/types";
 import type { LogEntry, SourceRecord } from "../lib/types";
@@ -517,15 +520,76 @@ describe("gemini", () => {
   });
 
   it("keeps the model id inside the generateContent path", () => {
-    assert.equal(geminiModel(undefined), "gemini-3.5-flash");
+    assert.equal(geminiModel(undefined), "gemini-3.1-flash-lite");
     assert.equal(geminiModel("gemini-2.5-pro"), "gemini-2.5-pro");
-    assert.equal(geminiModel("../other"), "gemini-3.5-flash");
+    assert.equal(geminiModel("../other"), "gemini-3.1-flash-lite");
     assert.equal(
       geminiEndpoint("gemini-3.5-flash"),
       "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
     );
-    assert.deepEqual(geminiModels("gemini-flash-latest"), ["gemini-flash-latest", "gemini-flash-lite-latest"]);
-    assert.equal(geminiModels(undefined)[0], "gemini-3.5-flash");
+    // The quick, dependable models first. The more capable one that is often overloaded comes last.
+    assert.deepEqual(geminiModels(undefined), ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-4-hydrogen"]);
+    // A chosen model is tried first, then the rest of the list in its order.
+    assert.deepEqual(geminiModels("gemini-4-hydrogen"), ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]);
+    assert.deepEqual(geminiModels("gemini-4-carbon"), ["gemini-4-carbon", ...geminiModels(undefined)]);
+  });
+
+  it("falls back to the next model when one is at its rate limit or overloaded", async () => {
+    const reply = (status: number, text = "") =>
+      new Response(JSON.stringify(text ? { candidates: [{ content: { parts: [{ text }] } }] } : { error: {} }), { status });
+    const body = geminiRequest("system", "user");
+    const asked: string[] = [];
+    const limited = await geminiGenerate("key", body, {
+      totalMs: 5000,
+      attemptMs: 5000,
+      fetcher: (async (url: string) => {
+        asked.push(url.split("/models/")[1].split(":")[0]);
+        return asked.length === 1 ? reply(429) : asked.length === 2 ? reply(503) : reply(200, "{}");
+      }) as typeof fetch,
+    });
+    assert.deepEqual(limited, { ok: true, text: "{}", model: "gemini-flash-lite-latest" });
+    assert.deepEqual(asked, ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]);
+
+    // Every model at its limit is reported as busy, after each one was tried once.
+    asked.length = 0;
+    const all = await geminiGenerate("key", body, {
+      totalMs: 5000,
+      attemptMs: 5000,
+      fetcher: (async (url: string) => {
+        asked.push(url.split("/models/")[1].split(":")[0]);
+        return reply(429);
+      }) as typeof fetch,
+    });
+    assert.deepEqual(all, { ok: false, reason: "busy" });
+    assert.deepEqual(asked, geminiModels(undefined));
+
+    // The first model is the quick one, so it gets a second try when it is overloaded or hangs. The others get one.
+    for (const first of ["overloaded", "hangs"]) {
+      asked.length = 0;
+      const second = await geminiGenerate("key", body, {
+        totalMs: 5000,
+        attemptMs: 5000,
+        fetcher: (async (url: string) => {
+          asked.push(url.split("/models/")[1].split(":")[0]);
+          if (asked.length > 1) return reply(200, "{}");
+          if (first === "hangs") throw new Error("timed out");
+          return reply(503);
+        }) as typeof fetch,
+      });
+      assert.deepEqual(second, { ok: true, text: "{}", model: "gemini-3.1-flash-lite" });
+      assert.deepEqual(asked, ["gemini-3.1-flash-lite", "gemini-3.1-flash-lite"]);
+    }
+    asked.length = 0;
+    const down = await geminiGenerate("key", body, {
+      totalMs: 5000,
+      attemptMs: 5000,
+      fetcher: (async (url: string) => {
+        asked.push(url.split("/models/")[1].split(":")[0]);
+        return reply(503);
+      }) as typeof fetch,
+    });
+    assert.deepEqual(down, { ok: false, reason: "busy" });
+    assert.deepEqual(asked, ["gemini-3.1-flash-lite", ...geminiModels(undefined)]);
   });
 
   it("moves to another model when one is retired, and drops newer settings a model rejects", async () => {
@@ -548,11 +612,11 @@ describe("gemini", () => {
         return call === 1 ? reply(404) : call === 2 ? reply(400) : reply(200, "{}");
       }) as typeof fetch,
     });
-    assert.deepEqual(retired, { ok: true, text: "{}", model: "gemini-flash-latest" });
+    assert.deepEqual(retired, { ok: true, text: "{}", model: "gemini-3.1-flash-lite" });
     assert.deepEqual(calls, [
       { model: "gemini-old", schema: true, thinking: true },
-      { model: "gemini-flash-latest", schema: true, thinking: true },
-      { model: "gemini-flash-latest", schema: false, thinking: false },
+      { model: "gemini-3.1-flash-lite", schema: true, thinking: true },
+      { model: "gemini-3.1-flash-lite", schema: false, thinking: false },
     ]);
 
     const refuse = (status: number) => geminiGenerate("key", body, { ...options, fetcher: (async () => reply(status)) as typeof fetch });
@@ -1149,9 +1213,127 @@ describe("places the tutor points at", () => {
     assert.match(messages.user, /What the writer wants help on: Persuading the school board\./);
     assert.match(messages.system, /Reasoning suggestions are not allowed/);
     assert.match(messages.system, /Surface suggestions are allowed/);
-    assert.match(messages.system, /points is a list of up to four places/);
-    assert.match(messages.system, /Point only at a problem that an allowed function covers/);
+    assert.match(messages.system, /points is a list of up to four suggestions/);
+    assert.match(messages.system, /they decide on each one separately/);
+    assert.match(messages.system, /Give a revise or an add only when its function is allowed/);
+    assert.match(messages.system, /at most two sentences and 50 words/);
+    assert.equal(/Do not produce a revised version of their paragraph|The current pass is/.test(messages.system), false);
     assert.deepEqual(TUTOR_SCHEMA.required.includes("points"), true);
+    assert.deepEqual(TUTOR_SCHEMA.properties.points.items.required, ["phrase", "reason", "kind", "suggestion", "function"]);
+  });
+
+  it("keeps proposed words only for a function that is allowed", () => {
+    const all = { surface: true, structural: true, idea: true, reasoning: true };
+    const surfaceOnly = { surface: true, structural: false, idea: false, reasoning: false };
+    const raw = [
+      { phrase: "It effects there grades alot", reason: "Three slips.", kind: "revise", suggestion: " It affects their grades a lot ", function: "surface" },
+      { phrase: "This shows that social media is bad for teens.", reason: "No link to the evidence.", kind: "add", suggestion: "That matters because sleep loss follows late scrolling.", function: "reasoning" },
+      { phrase: "", reason: "A counterexample would help.", kind: "add", suggestion: "Some teens use it to study.", function: "idea" },
+      { phrase: "Many studies", reason: "Which ones?", kind: "point", suggestion: "ignored for a point", function: "idea" },
+    ];
+    assert.deepEqual(sanitizePoints(raw, page, all), [
+      { phrase: "Many studies", reason: "Which ones?", function: "idea" },
+      { phrase: "This shows that social media is bad for teens.", reason: "No link to the evidence.", kind: "add", suggestion: "That matters because sleep loss follows late scrolling.", function: "reasoning" },
+      { phrase: "It effects there grades alot", reason: "Three slips.", kind: "revise", suggestion: "It affects their grades a lot", function: "surface" },
+    ]);
+    // An addition with no place is dropped, because the page has words it could have been placed after.
+    // With only Surface suggestions allowed, the other proposals lose their words as well.
+    assert.deepEqual(sanitizePoints(raw, page, surfaceOnly), [
+      { phrase: "Many studies", reason: "Which ones?", function: "idea" },
+      { phrase: "This shows that social media is bad for teens.", reason: "No link to the evidence.", function: "reasoning" },
+      { phrase: "It effects there grades alot", reason: "Three slips.", kind: "revise", suggestion: "It affects their grades a lot", function: "surface" },
+    ]);
+    // With no allowance given, nothing is proposed.
+    assert.equal(sanitizePoints(raw, page).some((point) => point.suggestion), false);
+    // A suggestion that names no function is kept only when nothing is restricted.
+    const unnamed = [{ phrase: "Many studies", reason: "Vague.", kind: "revise", suggestion: "Three recent studies" }];
+    assert.equal(sanitizePoints(unnamed, page, all)[0].suggestion, "Three recent studies");
+    assert.equal(sanitizePoints(unnamed, page, surfaceOnly)[0].suggestion, undefined);
+    assert.equal(mayPropose(surfaceOnly, "surface"), true);
+    assert.equal(mayPropose(surfaceOnly, "idea"), false);
+    // New wording needs a place, and has to differ from what is there.
+    assert.deepEqual(sanitizePoints([{ phrase: "nowhere on the page", reason: "x", kind: "revise", suggestion: "y", function: "surface" }], page, all), []);
+    assert.equal(sanitizePoints([{ phrase: "Many studies", reason: "x", kind: "revise", suggestion: "Many studies", function: "surface" }], page, all)[0].suggestion, undefined);
+    // On an empty page an addition can still be offered.
+    assert.deepEqual(sanitizePoints([{ phrase: "", reason: "A place to start.", kind: "add", suggestion: "Start with the bus schedule.", function: "idea" }], "", all), [
+      { phrase: "", reason: "A place to start.", kind: "add", suggestion: "Start with the bus schedule.", function: "idea" },
+    ]);
+    const reply = sanitizeFeedback({ feedback: "Two things.", quotedPhrase: "", points: raw }, page, surfaceOnly);
+    assert.equal(reply?.points?.filter((point) => point.suggestion).length, 1);
+    assert.equal(reply?.quotedPhrase, "Many studies");
+  });
+
+  it("drops proposed words that go past what the tutor may write, and keeps the place and reason", () => {
+    const all = { surface: true, structural: true, idea: true, reasoning: true };
+    const surfaceOnly = { surface: true, structural: false, idea: false, reasoning: false };
+    const essay = "Start times\nOur bell rings at 7:30 a.m. and alot of students are tired. This proves that grades rise in every school. Buses are just an excuse, people say.";
+    const words = (raw: Record<string, string>, allowed = all, guard = {}) => sanitizePoints([{ reason: "r", ...raw }], essay, allowed, guard)[0];
+
+    // One sentence at a time. An abbreviation inside a sentence does not end it.
+    const two = { phrase: "alot of students are tired. This proves that grades rise in every school.", kind: "revise", suggestion: "Students are tired, and grades may rise.", function: "structural" };
+    assert.deepEqual(words(two), { phrase: two.phrase, reason: "r", function: "structural" });
+    assert.equal(words({ phrase: "Our bell rings at 7:30 a.m. and alot of students are tired.", kind: "revise", suggestion: "Our bell rings at 7:30 a.m., and a lot of students are tired.", function: "surface" }).suggestion, "Our bell rings at 7:30 a.m., and a lot of students are tired.");
+    // An addition may follow a place that is longer than a sentence.
+    assert.equal(words({ ...two, kind: "add", suggestion: "That is my point." }).suggestion, "That is my point.");
+
+    // No words for a section heading, except where the headings are the page.
+    const title = { phrase: "Start times", kind: "revise", suggestion: "Why start times matter", function: "structural" };
+    assert.equal(words(title, all, { headings: ["Start times", "Buses"] }).suggestion, undefined);
+    assert.equal(words(title, all, { headings: [] }).suggestion, "Why start times matter");
+
+    // A figure has to come from the page or from what the writer gave.
+    const figure = { phrase: "This proves that grades rise in every school.", kind: "revise", suggestion: "In two schools, grades rose 4.5%.", function: "reasoning" };
+    assert.equal(words(figure, all, { known: "" }).suggestion, undefined);
+    assert.equal(words(figure, all, { known: "Notes: grades went up 4.5% in the classes studied." }).suggestion, "In two schools, grades rose 4.5%.");
+    assert.equal(words({ ...figure, suggestion: "Grades may rise when the bell moves from 7:30." }, all, { known: "" }).suggestion, "Grades may rise when the bell moves from 7:30.");
+    assert.equal(words(figure).suggestion, "In two schools, grades rose 4.5%.");
+
+    // Nothing about what unnamed others have done, unless the writer's materials say it.
+    const others = { phrase: "Buses are just an excuse, people say.", kind: "revise", suggestion: "Buses are a real problem, but other districts have successfully solved it.", function: "reasoning" };
+    assert.equal(words(others, all, { known: "" }).suggestion, undefined);
+    assert.equal(words(others, all, { known: "My notes: other districts have successfully solved it by sharing routes." }).suggestion, others.suggestion);
+    assert.equal(words({ ...others, suggestion: "Buses are a real problem that the board has to solve." }, all, { known: "" }).suggestion, "Buses are a real problem that the board has to solve.");
+
+    // The year in a citation is the source's. New wording may not change it, drop it, or mark it undated.
+    const cited = "Sleep adds $83 billion (Hafner et al., 2017). Teens need rest (AAP, 2014).";
+    const cite = (phrase: string, suggestion: string) => sanitizePoints([{ phrase, reason: "r", kind: "revise", suggestion, function: "surface" }], cited, all)[0].suggestion;
+    assert.equal(cite("(Hafner et al., 2017)", "(Hafner et al., n.d.)"), undefined);
+    assert.equal(cite("(Hafner et al., 2017)", "(Hafner et al., 2016)"), undefined);
+    assert.equal(cite("(AAP, 2014)", "(American Academy of Pediatrics [AAP], 2014)"), "(American Academy of Pediatrics [AAP], 2014)");
+    assert.equal(cite("Sleep adds $83 billion (Hafner et al., 2017).", "Sleep could add $83 billion (Hafner et al., 2017)."), "Sleep could add $83 billion (Hafner et al., 2017).");
+
+    // A "surface" fix that rewords most of the place is kept only when every function is allowed.
+    const reword = { phrase: "Buses are just an excuse, people say.", kind: "revise", suggestion: "Transportation logistics deserve careful attention from the board.", function: "surface" };
+    assert.equal(words(reword, surfaceOnly).suggestion, undefined);
+    assert.equal(words(reword, all).suggestion, reword.suggestion);
+    assert.equal(words({ ...reword, suggestion: "Buses are just an excuse, some people say." }, surfaceOnly).suggestion, "Buses are just an excuse, some people say.");
+    assert.equal(words({ phrase: "alot of students", kind: "revise", suggestion: "many students", function: "surface" }, surfaceOnly).suggestion, "many students");
+
+    // A limit on length, for a writer who asked not to have it written for them.
+    assert.equal(words({ phrase: "people say.", kind: "add", suggestion: "One way the board could answer this is by looking at how the routes are shared now.", function: "idea" }, all, { maxWords: 12 }).suggestion, undefined);
+    assert.equal(words({ phrase: "people say.", kind: "add", suggestion: "One way the board could answer this is …", function: "idea" }, all, { maxWords: 12 }).suggestion, "One way the board could answer this is …");
+
+    // The plan the model writes first is not part of the reply.
+    const reply = sanitizeFeedback({ plan: "They asked for grammar help.", feedback: "One slip.", points: [] }, essay, all);
+    assert.equal("plan" in (reply ?? {}), false);
+  });
+
+  it("puts the writer’s two answers first and last, and asks for a plan before the reply", () => {
+    const base = { ...baseContext, step: "revise" as const, draft: page, writingFor: "A speech to the school board.", helpOn: "Cutting it to three minutes." };
+    const messages = tutorMessages(base);
+    assert.match(messages.user, /^What this writing is for: A speech to the school board\.\n\nWhat the writer wants help on: Cutting it to three minutes\./);
+    const asked = tutorMessages({ ...base, studentRequest: "Look at my grammar." });
+    // The request comes first and the answers shape it.
+    assert.match(asked.user, /Before you answer:\nThe request for this reply: “Look at my grammar\.” The suggestions answer it\.\nOverall, the writer wants help on: “Cutting it to three minutes\.” Among what the request covers[^\n]*\nUse only facts that are in the materials above\.[^\n]*$/);
+    assert.match(tutorMessages({ ...base, studentRequest: "", helpOn: "" }).user, /Before you answer:\nThe writer did not say what they want help on overall, so follow their request\./);
+    assert.match(messages.system, /it comes first: the suggestions answer the request/);
+    assert.match(messages.system, /plan comes first and is not shown to the writer/);
+    assert.match(messages.system, /Never work against what they asked for/);
+    assert.match(messages.system, /never says what other people, schools, places, or studies did or found/);
+    assert.match(messages.system, /Never change the author, year, or page in a citation/);
+    assert.deepEqual(TUTOR_SCHEMA.propertyOrdering[0], "plan");
+    assert.equal(TUTOR_SCHEMA.required.includes("plan"), true);
+    assert.match(knownMaterials({ ...base, sourceNotes: "Crashes fell 70%.", sources: [{ title: "T", authors: "A", year: "2014", abstract: "", notes: "n", kind: "journal" }] }), /Crashes fell 70%\.[\s\S]*2014/);
   });
 });
 
@@ -1530,5 +1712,234 @@ describe("edit history", () => {
       { id: "old", savedAt: T0, kind: "saved", note: "", sections: [{ id: "a", title: "", text: "A" }] },
     ]);
     assert.deepEqual(normalizeRevisions("junk"), []);
+  });
+});
+
+describe("tutor suggestions", () => {
+  const entry: LogEntry = {
+    ...blankEntry("log_s"),
+    source: "gemini",
+    step: "revise",
+    studentRequest: "Is this clear?",
+    includeNote: true,
+    response: "Two places need work.",
+    points: [
+      { phrase: "it effects there grades", reason: "Word-level slips.", kind: "revise", suggestion: "it affects their grades", function: "surface" },
+      { phrase: "social media is bad", reason: "Too broad for the evidence." },
+      { phrase: "", reason: "A counterexample would help.", kind: "add", suggestion: "Some teens use it to study.", function: "idea" },
+    ],
+  };
+
+  it("records a decision for each suggestion, and clears it when chosen again", () => {
+    const one = decidePoint(entry, 0, "used", "page now");
+    assert.deepEqual(one.points?.map((point) => point.disposition), ["used", undefined, undefined]);
+    assert.equal(one.afterText, "page now");
+    assert.equal(one.disposition, null);
+    const two = decidePoint(decidePoint(one, 1, "unused", "page now"), 2, "adapted", "page later");
+    assert.deepEqual(two.points?.map((point) => point.disposition), ["used", "unused", "adapted"]);
+    assert.deepEqual(decidePoint(two, 0, "used", "x").points?.map((point) => point.disposition), [undefined, "unused", "adapted"]);
+    assert.equal("disposition" in (decidePoint(two, 0, "used", "x").points?.[0] ?? {}), false);
+    assert.equal(decidePoint(entry, 9, "used", "x"), entry);
+
+    assert.equal(decisionSummary(entry), "");
+    assert.equal(decisionSummary(one), "1 used · 2 not decided");
+    assert.equal(decisionSummary(two), "1 used · 1 adapted · 1 not used");
+    // A reply with no separate suggestions is still decided on as a whole.
+    assert.equal(decisionSummary({ ...blankEntry("x"), disposition: "adapted" }), "Adapted");
+    assert.equal(decisionSummary(blankEntry("x")), "");
+  });
+
+  it("keeps a note only for a suggestion that was adapted", () => {
+    const adapted = notePoint(decidePoint(entry, 2, "adapted", "p"), 2, "Used my own example.", "p");
+    assert.equal(adapted.points?.[2].note, "Used my own example.");
+    assert.equal(pointNote(adapted.points![2]), "Used my own example.");
+    // Switching to Use keeps what was typed but stops counting it.
+    const switched = decidePoint(adapted, 2, "used", "p");
+    assert.equal(pointNote(switched.points![2]), "");
+    assert.equal("note" in (notePoint(adapted, 2, "", "p").points?.[2] ?? {}), false);
+    assert.equal(notePoint(entry, 9, "x", "p"), entry);
+
+    assert.equal(proposalLabel(entry.points![0]), "Suggested revision");
+    assert.equal(proposalLabel(entry.points![1]), "");
+    assert.equal(proposalLabel(entry.points![2]), "Suggested addition");
+    assert.equal(proposalLabel({ phrase: "here", reason: "r", kind: "add", suggestion: "More." }), "Suggested addition, after this place");
+  });
+
+  it("saves suggestions and decisions with the project, and drops what is malformed", () => {
+    const decided = notePoint(decidePoint(decidePoint(entry, 0, "used", "p"), 2, "adapted", "p"), 2, "My own example.", "p");
+    const project = { ...emptyProject(), log: [decided] };
+    assert.deepEqual(normalizeProject(JSON.parse(JSON.stringify(project))).log[0].points, decided.points);
+    // An entry saved before suggestions existed loads as it was.
+    assert.deepEqual(cleanPoint({ phrase: "old place", reason: "old reason" }), { phrase: "old place", reason: "old reason" });
+    assert.deepEqual(cleanPoint({ phrase: "p", reason: "r", kind: "add", suggestion: "  ", function: "nope", disposition: "maybe", note: 4 }), { phrase: "p", reason: "r" });
+    assert.equal(cleanPoint({ phrase: "", reason: "no place and no words" }), null);
+    assert.equal(cleanPoint({ phrase: "p" }), null);
+    assert.equal(cleanPoint("junk"), null);
+  });
+
+  it("tells the tutor, the short log, and the disclosure what was decided about each one", () => {
+    const decided = notePoint(decidePoint(decidePoint(decidePoint(entry, 0, "used", "p"), 1, "unused", "p"), 2, "adapted", "p"), 2, "Used my own example.", "p");
+    assert.deepEqual(writerNotesFrom([decided]), [
+      {
+        text: "Asked: Is this clear? Used the suggestion “it affects their grades”. Did not use the suggestion “social media is bad”. Adapted the suggestion “Some teens use it to study.”: Used my own example.",
+        disposition: "",
+      },
+    ]);
+
+    const line = logLine(decided);
+    assert.equal(line.marked, "1 used · 1 adapted · 1 not used");
+    assert.equal(line.note, "Used my own example.");
+
+    const text = buildDisclosure(emptyProject(), [decided]);
+    assert.match(text, /Suggestion 1 from the tutor: “it effects there grades” Word-level slips\./);
+    assert.match(text, /Wording it proposed instead: “it affects their grades”/);
+    assert.match(text, /Suggestion 3 from the tutor: A counterexample would help\./);
+    assert.match(text, /Words it proposed adding: “Some teens use it to study\.”/);
+    assert.match(text, /What I decided about suggestion 1: Used\n/);
+    assert.match(text, /What I decided about suggestion 2: Didn’t use\n/);
+    assert.match(text, /What I decided about suggestion 3: Adapted\. Used my own example\./);
+    assert.equal(text.includes("What I decided: "), false);
+    assert.match(buildDisclosure(emptyProject(), [entry]), /What I decided about suggestion 1: Not marked yet/);
+    // The decisions are left out with the rest of the note when the writer excludes it.
+    assert.equal(buildDisclosure(emptyProject(), [{ ...decided, includeNote: false }]).includes("What I decided"), false);
+  });
+});
+
+describe("putting a suggestion into the page", () => {
+  const html = '<p>It <b>effects there</b> grades &amp; sleep.</p><p>Many&nbsp;studies agree.</p>';
+
+  it("replaces words in a formatted page and keeps the formatting around them", () => {
+    assert.equal(plainText(html), "It effects there grades & sleep.\nMany studies agree.\n");
+    // Inside one mark, across the end of one, and across an entity.
+    assert.equal(replaceInPage(html, "effects there", "affects their"), '<p>It <b>affects their</b> grades &amp; sleep.</p><p>Many&nbsp;studies agree.</p>');
+    assert.equal(replaceInPage(html, "there grades", "their marks"), '<p>It <b>effects their marks</b> &amp; sleep.</p><p>Many&nbsp;studies agree.</p>');
+    assert.equal(replaceInPage(html, "grades & sleep", "grades <and> rest"), '<p>It <b>effects there</b> grades &lt;and&gt; rest.</p><p>Many&nbsp;studies agree.</p>');
+    assert.equal(replaceInPage(html, "Many studies", "Three studies"), '<p>It <b>effects there</b> grades &amp; sleep.</p><p>Three studies agree.</p>');
+    assert.equal(plainText(replaceInPage(html, "It effects there grades", "It affects their grades") ?? ""), "It affects their grades & sleep.\nMany studies agree.\n");
+    // Words that are not there, or that run across two paragraphs, are not found.
+    assert.equal(replaceInPage(html, "not here", "x"), null);
+    assert.equal(replaceInPage(html, "sleep. Many", "x"), null);
+    assert.equal(replaceInPage(html, "", "x"), null);
+    // A plain page is changed as plain words.
+    assert.equal(replaceInPage("Sleep matters <3 for teens.", "matters <3", "matters most"), "Sleep matters most for teens.");
+    assert.equal(replaceInPage("<p>a</p><style>p{color:red}</style><p>color me</p>", "color", "paint"), "<p>a</p><style>p{color:red}</style><p>paint me</p>");
+  });
+
+  it("adds words after a place with the spacing they need, and takes them back out", () => {
+    const added = insertInPage(html, "grades & sleep.", "That matters for the board.");
+    assert.equal(added, '<p>It <b>effects there</b> grades &amp; sleep. That matters for the board.</p><p>Many&nbsp;studies agree.</p>');
+    assert.equal(removeFromPage(added ?? "", "That matters for the board."), html);
+    // In the middle of a sentence, a space goes on both sides, and punctuation hugs the place.
+    assert.equal(insertInPage("Buses run early. Teens sleep late.", "Buses", "and trains"), "Buses and trains run early. Teens sleep late.");
+    assert.equal(removeFromPage("Buses and trains run early. Teens sleep late.", "and trains"), "Buses run early. Teens sleep late.");
+    assert.equal(insertInPage("Buses run early", "early", ", which costs sleep"), "Buses run early, which costs sleep");
+    assert.equal(insertInPage(html, "not here", "x"), null);
+    assert.equal(removeFromPage(html, "not here"), null);
+    assert.equal(removeFromPage("<p>One.</p><p>Added line.</p>", "Added line."), "<p>One.</p>");
+  });
+
+  const T0 = "2026-03-01T12:00:00.000Z";
+  const base = () => ({
+    ...emptyProject(),
+    brainstormDoc: "<p>Sleep is a topic.</p>",
+    sections: [
+      { id: "a", title: "Intro", note: "" },
+      { id: "b", title: "Body", note: "" },
+    ],
+    drafts: { a: "<p>Teens are <i>tired</i>.</p>", b: "It effects there grades. Buses run early." },
+    log: [
+      {
+        ...blankEntry("log_r"),
+        step: "revise" as const,
+        sectionId: "whole",
+        source: "gemini" as const,
+        points: [
+          { phrase: "effects there grades", reason: "Slips.", kind: "revise" as const, suggestion: "affects their grades", function: "surface" as const },
+          { phrase: "Buses run early.", reason: "Say why it matters.", kind: "add" as const, suggestion: "That is the board’s main worry.", function: "reasoning" as const },
+          { phrase: "Teens are tired", reason: "Only a place to look." },
+          { phrase: "", reason: "A start.", kind: "add" as const, suggestion: "No place for this one.", function: "idea" as const },
+        ],
+      },
+    ],
+  });
+  const context = { draft: "Intro\n\nTeens are tired.\n\nBody\n\nIt effects there grades. Buses run early.", now: T0, versionId: "v1" };
+
+  it("finds the part of the project a suggestion belongs to", () => {
+    const project = base();
+    const points = project.log[0].points!;
+    assert.equal(applySuggestion(project, "revise", "whole", points[0])?.drafts.b, "It affects their grades. Buses run early.");
+    assert.equal(applySuggestion(project, "revise", "b", points[0])?.drafts.b, "It affects their grades. Buses run early.");
+    // Only the open section is searched.
+    assert.equal(applySuggestion(project, "revise", "a", points[0]), null);
+    assert.equal(applySuggestion(project, "revise", "whole", points[2]), null);
+    // An addition with no place goes at the end of the one open part, and nowhere when several are open.
+    assert.equal(applySuggestion(project, "revise", "whole", points[3]), null);
+    assert.equal(applySuggestion(project, "revise", "a", points[3])?.drafts.a, "<p>Teens are <i>tired</i>.</p><p>No place for this one.</p>");
+    assert.equal(applySuggestion(project, "brainstorm", "brainstorm", points[3])?.brainstormDoc, "<p>Sleep is a topic.</p><p>No place for this one.</p>");
+    const start = { phrase: "Sleep is a topic", reason: "r", kind: "revise" as const, suggestion: "Sleep is my topic" };
+    assert.equal(applySuggestion(project, "brainstorm", "brainstorm", start)?.brainstormDoc, "<p>Sleep is my topic.</p>");
+    const title = { phrase: "Body", reason: "r", kind: "revise" as const, suggestion: "Evidence" };
+    assert.deepEqual(applySuggestion(project, "outline", "outline", title)?.sections.map((section) => section.title), ["Intro", "Evidence"]);
+    const applied = applySuggestion(project, "revise", "whole", points[1])!;
+    assert.equal(applied.drafts.b, "It effects there grades. Buses run early. That is the board’s main worry.");
+    assert.deepEqual(revertSuggestion(applied, "revise", "whole", points[1])?.drafts, project.drafts);
+  });
+
+  it("puts the words in on Use, keeps the draft as it was first, and takes them out when Use is undone", () => {
+    const used = chooseSuggestion(base(), "log_r", 0, "used", context);
+    assert.equal(used.outcome, "applied");
+    assert.equal(used.project.drafts.b, "It affects their grades. Buses run early.");
+    assert.deepEqual(used.project.log[0].points?.[0].disposition, "used");
+    assert.equal(used.project.log[0].points?.[0].applied, true);
+    assert.equal(used.project.log[0].afterText, context.draft.replace("effects there grades", "affects their grades"));
+    // The edit history holds the draft from before the tutor's words went in.
+    assert.deepEqual(used.project.revisions.map((item) => [item.id, item.kind, item.sections[1].text]), [["v1", "auto", "It effects there grades. Buses run early."]]);
+
+    const undone = chooseSuggestion(used.project, "log_r", 0, "used", { ...context, draft: used.project.log[0].afterText, versionId: "v2" });
+    assert.equal(undone.outcome, "reverted");
+    assert.equal(undone.project.drafts.b, "It effects there grades. Buses run early.");
+    assert.equal(undone.project.log[0].points?.[0].disposition, undefined);
+    assert.equal("applied" in (undone.project.log[0].points?.[0] ?? {}), false);
+    assert.equal(undone.project.log[0].afterText, context.draft);
+
+    // Don’t use after Use takes the words out as well. Adapt leaves them in for the writer to change.
+    assert.equal(chooseSuggestion(used.project, "log_r", 0, "unused", context).project.drafts.b, "It effects there grades. Buses run early.");
+    const adapted = chooseSuggestion(used.project, "log_r", 0, "adapted", context);
+    assert.equal(adapted.outcome, "recorded");
+    assert.equal(adapted.project.drafts.b, "It affects their grades. Buses run early.");
+    assert.equal(adapted.project.log[0].points?.[0].applied, true);
+  });
+
+  it("only records the choice when there is nothing to put in, or nowhere to put it", () => {
+    // Adapt and Don’t use never touch the page, and neither does Use on a suggestion with no words.
+    for (const [index, choice] of [[0, "adapted"], [0, "unused"], [2, "used"]] as const) {
+      const result = chooseSuggestion(base(), "log_r", index, choice, context);
+      assert.equal(result.outcome, "recorded");
+      assert.deepEqual(result.project.drafts, base().drafts);
+      assert.equal(result.project.log[0].points?.[index].disposition, choice);
+      assert.deepEqual(result.project.revisions, []);
+    }
+    // The place was rewritten since the tutor replied.
+    const moved = { ...base(), drafts: { a: "<p>Teens are tired.</p>", b: "Grades suffer. Buses run early." } };
+    const missing = chooseSuggestion(moved, "log_r", 0, "used", context);
+    assert.equal(missing.outcome, "missing");
+    assert.deepEqual(missing.project.drafts, moved.drafts);
+    assert.equal(missing.project.log[0].points?.[0].disposition, "used");
+    assert.equal("applied" in (missing.project.log[0].points?.[0] ?? {}), false);
+    assert.deepEqual(missing.project.revisions, []);
+    // The words were put in and then edited by the writer, so undoing leaves them.
+    const used = chooseSuggestion(base(), "log_r", 0, "used", context).project;
+    const edited = { ...used, drafts: { ...used.drafts, b: "It really affects grades. Buses run early." } };
+    const kept = chooseSuggestion(edited, "log_r", 0, "unused", context);
+    assert.equal(kept.outcome, "kept");
+    assert.equal(kept.project.drafts.b, "It really affects grades. Buses run early.");
+    assert.equal(kept.project.log[0].points?.[0].disposition, "unused");
+    assert.equal("applied" in (kept.project.log[0].points?.[0] ?? {}), false);
+    assert.equal(chooseSuggestion(base(), "nope", 0, "used", context).outcome, "recorded");
+
+    // What was put in is saved with the project and shown in the disclosure.
+    const saved = normalizeProject(JSON.parse(JSON.stringify(used)));
+    assert.equal(saved.log[0].points?.[0].applied, true);
+    assert.match(buildDisclosure(saved, [{ ...saved.log[0], includeNote: true }]), /suggestion 1: Used, put into my page as the tutor worded it/);
   });
 });

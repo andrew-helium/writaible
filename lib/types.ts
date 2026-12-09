@@ -93,11 +93,26 @@ export function tutorSourceLabel(source: TutorSource) {
   return "Gemini";
 }
 
-/** A place in the page the tutor pointed at, and why. */
+/**
+ * One suggestion from the tutor: a place in the page and why, and, when the allowed functions let
+ * it, the words it proposes. The writer decides on each suggestion separately.
+ */
 export interface TutorPoint {
-  /** Words copied exactly from the page. */
+  /** Words copied exactly from the page. Empty only for an addition that has no place yet. */
   phrase: string;
   reason: string;
+  /** `revise`: `suggestion` would replace `phrase`. `add`: it would go after `phrase`. Absent when the tutor only points. */
+  kind?: "revise" | "add";
+  /** The words the tutor proposes. */
+  suggestion?: string;
+  /** The function that covers this suggestion. */
+  function?: TutorFunctionId;
+  /** What the writer decided about it. */
+  disposition?: Disposition;
+  /** Set while the proposed words are in the page because the writer chose Use. */
+  applied?: boolean;
+  /** The writer's note on what they changed, kept for a suggestion they adapted. */
+  note?: string;
 }
 
 export const TUTOR_POINT_LIMIT = 5;

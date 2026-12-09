@@ -1,4 +1,16 @@
-const DEFAULT_MODEL = "gemini-3.5-flash";
+/**
+ * The models tried, quickest dependable one first. A writer waiting on the tutor is better served by
+ * a good answer in a few seconds than a slightly better one that often does not come.
+ *
+ * Measured on this app's tutor questions with a free key (December 2026): gemini-3.1-flash-lite
+ * answered every time, in 3 to 15 seconds. gemini-3.5-flash-lite is as quick but was often
+ * overloaded. Its alias is next, so the list still works when Google retires a lite model. The more
+ * capable gemini-4-hydrogen is last: the free tier allows it 20 requests a day, it takes 10 to 20
+ * seconds, and it is often overloaded. Left out because they did not answer in time, or at all:
+ * gemini-3.8-flash, gemini-3.6-flash, gemini-3-flash-preview.
+ */
+const MODEL_CHAIN = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-4-hydrogen"];
+const DEFAULT_MODEL = MODEL_CHAIN[0];
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
 
 export function looksLikeGeminiKey(value: string) {
@@ -15,12 +27,10 @@ export function geminiEndpoint(model: string) {
   return `${ENDPOINT}/${geminiModel(model)}:generateContent`;
 }
 
-/** Aliases Google keeps pointed at a current model. Tried when the chosen model is retired or overloaded. */
-const FALLBACK_MODELS = ["gemini-flash-latest", "gemini-flash-lite-latest"];
-
-/** The chosen model, then the fallbacks, in the order they are tried. */
+/** The chosen model, then the rest of the list to fall back to, in the order they are tried. */
 export function geminiModels(value: string | undefined) {
-  return [...new Set([geminiModel(value), ...FALLBACK_MODELS])];
+  const model = geminiModel(value);
+  return [model, ...MODEL_CHAIN.filter((other) => other !== model)];
 }
 
 export interface GeminiBody {
@@ -58,8 +68,10 @@ export type GeminiOutcome =
   | { ok: false; reason: "busy" | "refused" | "failed" };
 
 /**
- * Sends a request and returns the reply text. A model that is retired, overloaded, or too slow is
- * skipped for the next one, and a model that rejects the newer settings is asked again without them.
+ * Sends a request and returns the reply text. A model that is retired, overloaded, too slow, or at
+ * its rate limit is skipped for the next one, and a model that rejects the newer settings is asked
+ * again without them. The first model is asked a second time when it hangs or is overloaded, since
+ * that usually clears at once and it is the quickest. `model` in the reply is the one that answered.
  */
 export async function geminiGenerate(
   apiKey: string,
@@ -69,9 +81,10 @@ export async function geminiGenerate(
   const send = options.fetcher ?? fetch;
   const deadline = Date.now() + options.totalMs;
   let busy = false;
-  for (const model of geminiModels(options.model)) {
+  for (const [index, model] of geminiModels(options.model).entries()) {
     let attempt = body;
-    for (let tries = 0; tries < 2; tries += 1) {
+    let again = index === 0 ? 1 : 0;
+    for (;;) {
       const left = deadline - Date.now();
       if (left < 1500) return { ok: false, reason: busy ? "busy" : "failed" };
       let response: Response;
@@ -83,15 +96,23 @@ export async function geminiGenerate(
           signal: AbortSignal.timeout(Math.min(left, options.attemptMs)),
         });
       } catch {
+        if (again > 0) {
+          again -= 1;
+          continue;
+        }
         break;
       }
       if (response.status === 401 || response.status === 403) return { ok: false, reason: "refused" };
-      if (response.status === 429) return { ok: false, reason: "busy" };
       if (response.status === 400 && attempt === body) {
         attempt = plainRequest(body);
         continue;
       }
-      if (response.status === 503) busy = true;
+      // Each model has its own allowance, so one at its limit (429) does not stop the next from answering.
+      if (response.status === 429 || response.status === 503) busy = true;
+      if (response.status === 503 && again > 0) {
+        again -= 1;
+        continue;
+      }
       if (!response.ok) break;
       let payload: unknown = null;
       try {

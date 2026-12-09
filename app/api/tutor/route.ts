@@ -1,9 +1,9 @@
-import { geminiGenerate, geminiRequest } from "@/lib/gemini";
+import { geminiGenerate, geminiModel, geminiRequest } from "@/lib/gemini";
 import { offlineTutor, type TutorContext, type TutorFeedback } from "@/lib/offline-tutor";
 import { allowRate } from "@/lib/rate-limit";
 import { DEFAULT_TUTOR_ALLOWANCE, STEPS, TUTOR_FUNCTIONS, type StepKey, type TutorAllowance, type TutorFunctionId } from "@/lib/types";
 import { exactPhrase, clip } from "@/lib/text";
-import { TUTOR_SCHEMA, parseModelJson, sanitizeFeedback, tutorMessages } from "@/lib/tutor-prompt";
+import { TUTOR_SCHEMA, knownMaterials, parseModelJson, sanitizeFeedback, tutorMessages } from "@/lib/tutor-prompt";
 import { effectiveAllowance, requestFunction, tutorDecision, unansweredTitle } from "@/lib/tutor-allowance";
 import type { WriterNote } from "@/lib/writer-guidance";
 
@@ -94,15 +94,26 @@ function readNotes(value: unknown): WriterNote[] {
   return notes;
 }
 
-async function geminiTutor(ctx: TutorContext, apiKey: string): Promise<TutorFeedback | "busy" | "refused" | "failed"> {
+async function geminiTutor(
+  ctx: TutorContext,
+  apiKey: string,
+): Promise<{ feedback: TutorFeedback; model: string } | "busy" | "refused" | "failed"> {
   const messages = tutorMessages(ctx);
   const reply = await geminiGenerate(apiKey, geminiRequest(messages.system, messages.user, TUTOR_SCHEMA), {
     model: process.env.GEMINI_MODEL,
+    // The quick models nearly always answer in under 10 seconds. A try that takes longer has hung, and is made again.
     totalMs: 40000,
-    attemptMs: 20000,
+    attemptMs: 12000,
   });
   if (!reply.ok) return reply.reason;
-  return sanitizeFeedback(parseModelJson(reply.text), ctx.draft) ?? "failed";
+  const feedback = sanitizeFeedback(parseModelJson(reply.text), ctx.draft, ctx.allowed, {
+    // On the outline step the headings are the page, so words may be proposed for them.
+    headings: ctx.step === "outline" ? [] : ctx.outline,
+    known: knownMaterials(ctx),
+    // "Help me get started on this section without writing it for me."
+    maxWords: ctx.step === "draft" && ctx.helpKind === "start" ? 12 : undefined,
+  });
+  return feedback ? { feedback, model: reply.model } : "failed";
 }
 
 export async function POST(request: Request) {
@@ -197,7 +208,8 @@ export async function POST(request: Request) {
   return json({
     ok: true,
     source: "gemini",
-    notice: "",
-    feedback: { ...result, ruling: decision.reason, rulingAccepted: true, rulingFunction: decision.functionId },
+    // Say so when the first-choice model was unavailable and an older one answered.
+    notice: result.model === geminiModel(process.env.GEMINI_MODEL) ? "" : `Answered by another Gemini model (${result.model}), because the usual one was at its limit or unavailable.`,
+    feedback: { ...result.feedback, ruling: decision.reason, rulingAccepted: true, rulingFunction: decision.functionId },
   });
 }
