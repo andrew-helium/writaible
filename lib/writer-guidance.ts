@@ -10,9 +10,9 @@ export function writerNotesFrom(log: LogEntry[]): WriterNote[] {
   for (const entry of log) {
     const verdict =
       entry.rulingVerdict === "false"
-        ? `Said the reason was not true${entry.rulingFunction ? ` and lifted ${entry.rulingFunction}` : ""}.`
+        ? `Chose to see the answer anyway${entry.rulingFunction ? ` and lifted ${entry.rulingFunction}` : ""}.`
         : entry.rulingVerdict === "true"
-          ? "Said the reason for this tutoring was true."
+          ? "Chose not to see an answer the tutor held back."
           : "";
     const parts = [
       entry.studentRequest.trim() ? `Asked: ${entry.studentRequest.trim()}` : "",

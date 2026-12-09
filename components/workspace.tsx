@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
-import { Plus, X } from "lucide-react";
+import { History, Plus, Save, X } from "lucide-react";
+import { EditHistory } from "@/components/edit-history";
 import { DeskWorkspace, useDeskLayout, type DeskCardSpec } from "@/components/desk-workspace";
 import { FormatShelf } from "@/components/format-shelf";
 import { MindMap } from "@/components/mind-map";
@@ -26,7 +27,8 @@ import { CompanionTracker } from "@/components/companion-store";
 import { WritingCompanion } from "@/components/writing-companion";
 import { projectWordCount } from "@/lib/project-data";
 import { nextReference, referenceSources, resolveReference } from "@/lib/reference";
-import { createId } from "@/lib/text";
+import { autoVersion, hasUnsavedChanges, saveVersion } from "@/lib/revisions";
+import { createId, formatWhen } from "@/lib/text";
 import { cleanRepeats, repeatBounds, workflowCards } from "@/lib/workflow";
 import { cn } from "cn";
 
@@ -135,7 +137,7 @@ export function Workspace({ desk }: { desk: Desk }) {
   const { layout, setLayout, resetLayout } = useDeskLayout();
   const [sheet, setSheet] = useState<SheetName>(null);
   const [sheetToken, setSheetToken] = useState("");
-  const [compare, setCompare] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const section = desk.kind === "section" ? project.sections.find((item) => item.id === desk.sectionId) : undefined;
   const missingSection = desk.kind === "section" && !section;
@@ -186,7 +188,15 @@ export function Workspace({ desk }: { desk: Desk }) {
         : STEP_META[desk.kind].label;
 
   function setSectionText(id: string, value: string) {
-    update((current) => ({ ...current, drafts: { ...current.drafts, [id]: value } }));
+    // While revising, the draft as it was is kept in the edit history every so often, before the edit lands.
+    const revising = desk.kind === "revise";
+    const versionId = createId("rev");
+    const at = new Date().toISOString();
+    update((current) => {
+      if ((current.drafts[id] ?? "") === value) return current;
+      const base = revising ? autoVersion(current, at, versionId) : current;
+      return { ...base, drafts: { ...base.drafts, [id]: value } };
+    });
   }
 
   const editors = () => {
@@ -260,7 +270,7 @@ export function Workspace({ desk }: { desk: Desk }) {
                 <div className="flex items-baseline justify-between gap-3">
                   <h2 className="serif text-2xl">{item.title}</h2>
                   <Link className="kicker" href={`/workspace/draft/${item.id}`}>
-                    Open card
+                    Open this section
                   </Link>
                 </div>
                 {item.note.trim() ? <p className="section-note mb-3">{item.note}</p> : null}
@@ -298,7 +308,6 @@ export function Workspace({ desk }: { desk: Desk }) {
   };
 
   const snapshotKey = activeSectionId || step;
-  const snapshot = project.snapshots[snapshotKey];
   const quoteKey = `${step}:${snapshotKey}`;
   // The page shows what the tutor's latest reply for it pointed at: a numbered mark for each place
   // it gave a reason for, or the one phrase it quoted.
@@ -362,27 +371,12 @@ export function Workspace({ desk }: { desk: Desk }) {
 
   const shelfTitle = desk.kind === "research" ? "Sources" : "Citations";
   const paper = (
-    <>
-      {compare ? (
-        <div className="mb-6 rounded-xl border border-border bg-background/60 p-3">
-          <p className="kicker mb-2">Before</p>
-          <div className="serif whitespace-pre-wrap text-base leading-7 text-muted-foreground">
-            {snapshot?.before || "No earlier version is marked yet. Use “Mark this version as before,” or ask the tutor."}
-          </div>
-          <p className="kicker mt-4">After</p>
-          <p className="text-sm text-muted-foreground">The page below is the current version. Edits here write back to the draft card.</p>
-        </div>
-      ) : null}
-      {editors()}
-    </>
+<>{editors()}</>
   );
   // The companion picks up its pace while the open page is changing.
   const companion = <WritingCompanion activity={draft.length} />;
   const deskCards: DeskCardSpec[] = [
     { id: "paper", title: "Page", closable: false, body: paper },
-    ...(shelf ? [{ id: "shelf" as const, title: shelfTitle, closable: true, body: shelf }] : []),
-    { id: "tutor", title: "Tutor", closable: true, body: tutor },
-    { id: COMPANION_CARD, title: "Writing Companion", closable: true, body: companion },
     ...references.map((ref) => ({
       id: ref.card,
       title: `Reference: ${ref.source.label}`,
@@ -395,14 +389,32 @@ export function Workspace({ desk }: { desk: Desk }) {
         />
       ),
     })),
+    { id: "tutor", title: "Tutor", closable: true, body: tutor },
+    { id: COMPANION_CARD, title: "Writing Companion", closable: true, body: companion },
+    ...(shelf ? [{ id: "shelf" as const, title: shelfTitle, closable: true, body: shelf }] : []),
   ];
-  const toggles = deskCards.filter((card) => card.closable);
-  const words = projectWordCount(project);
   // The tutor and the shelf close and reopen. A reference card is removed, and a new one can be added.
   const setCardShown = (id: CardId, show: boolean) => {
     const reference = referenceId(id);
     setLayout(reference !== null && !show ? removeReference(layout, reference) : showCard(layout, id, show));
   };
+  // The buttons that add and close cards, in the order they are offered: references, tutor, companion.
+  const toggles = deskCards.filter((card) => card.closable);
+  const cardToggle = (card: DeskCardSpec) =>
+    !isCardShown(layout, card.id) ? (
+      <Button key={card.id} type="button" size="sm" variant="outline" onClick={() => setCardShown(card.id, true)}>
+        <Plus aria-hidden="true" />
+        {card.title}
+      </Button>
+    ) : (
+      <span key={card.id} className="card-chip">
+        {card.title}
+        <button type="button" aria-label={`Close ${card.title}`} title="Close" onClick={() => setCardShown(card.id, false)}>
+          <X aria-hidden="true" />
+        </button>
+      </span>
+    );
+  const words = projectWordCount(project);
 
   return (
     <>
@@ -456,23 +468,7 @@ export function Workspace({ desk }: { desk: Desk }) {
                 </select>
               </>
             ) : null}
-            {wide
-              ? toggles.map((card) =>
-                  !isCardShown(layout, card.id) ? (
-                    <Button key={card.id} type="button" size="sm" variant="outline" onClick={() => setCardShown(card.id, true)}>
-                      <Plus aria-hidden="true" />
-                      {card.title}
-                    </Button>
-                  ) : (
-                    <span key={card.id} className="card-chip">
-                      {card.title}
-                      <button type="button" aria-label={`Close ${card.title}`} title="Close" onClick={() => setCardShown(card.id, false)}>
-                        <X aria-hidden="true" />
-                      </button>
-                    </span>
-                  ),
-                )
-              : null}
+            {wide ? toggles.filter((card) => referenceId(card.id) !== null).map(cardToggle) : null}
             {wide ? (
               <Button
                 type="button"
@@ -486,6 +482,7 @@ export function Workspace({ desk }: { desk: Desk }) {
                 Reference
               </Button>
             ) : null}
+            {wide ? toggles.filter((card) => referenceId(card.id) === null).map(cardToggle) : null}
             {wide ? (
               <button type="button" className="text-xs text-muted-foreground underline underline-offset-4" onClick={resetLayout}>
                 Reset layout
@@ -496,19 +493,6 @@ export function Workspace({ desk }: { desk: Desk }) {
 
         {desk.kind === "revise" ? (
           <div className="mb-4 grid gap-3 rounded-2xl border border-border bg-card/70 p-4">
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Revision pass">
-              <Button type="button" size="sm" variant={project.revisionPass === "argument" ? "default" : "outline"} aria-pressed={project.revisionPass === "argument"} onClick={() => update((current) => ({ ...current, revisionPass: "argument" }))}>
-                Argument and evidence
-              </Button>
-              <Button type="button" size="sm" variant={project.revisionPass === "sentences" ? "default" : "outline"} aria-pressed={project.revisionPass === "sentences"} onClick={() => update((current) => ({ ...current, revisionPass: "sentences" }))}>
-                Sentences and mechanics
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {project.revisionPass === "argument"
-                ? "This pass looks at the argument, the evidence, and the organization."
-                : "This pass looks at sentence clarity, grammar, and mechanics."}
-            </p>
             <label className="text-sm font-medium" htmlFor="revision-priority">
               Revision priority
             </label>
@@ -518,27 +502,34 @@ export function Workspace({ desk }: { desk: Desk }) {
               placeholder="What are you trying to change in this pass?"
               onChange={(event) => update((current) => ({ ...current, revisionPriority: event.target.value }))}
             />
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" variant={compare ? "default" : "outline"} aria-pressed={compare} onClick={() => setCompare((value) => !value)}>
-                Compare before and after
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => setHistoryOpen(true)}>
+                <History aria-hidden="true" />
+                Edit history
               </Button>
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() =>
-                  update((current) => ({
-                    ...current,
-                    snapshots: {
-                      ...current.snapshots,
-                      [snapshotKey]: { before: draft, capturedAt: new Date().toISOString() },
-                    },
-                  }))
-                }
+                disabled={project.sections.length === 0 || !hasUnsavedChanges(project)}
+                onClick={() => {
+                  const versionId = createId("rev");
+                  const at = new Date().toISOString();
+                  update((current) => saveVersion(current, "saved", at, versionId));
+                }}
               >
-                Mark this version as before
+                <Save aria-hidden="true" />
+                Save this version
               </Button>
             </div>
+            <p className="text-xs text-muted-foreground" role="status">
+              {project.revisions.length === 0
+                ? "No versions yet. Saving one keeps your draft, with the revision priority above as its note."
+                : `${project.revisions.length} ${project.revisions.length === 1 ? "version" : "versions"} in the history. ${
+                    hasUnsavedChanges(project) ? "Your draft has changed since the last one" : "Your draft matches the last one"
+                  }, kept ${formatWhen(project.revisions[0].savedAt)}.`}
+            </p>
+            <EditHistory open={historyOpen} onOpenChange={setHistoryOpen} />
           </div>
         ) : null}
 
@@ -551,14 +542,14 @@ export function Workspace({ desk }: { desk: Desk }) {
       </div>
       {wide ? null : (
         <div className="mobile-desk">
-          <Button type="button" className="flex-1" variant="outline" onClick={() => setSheet("companion")}>
-            Companion
+          <Button type="button" className="flex-1" variant="outline" onClick={() => setSheet("refer")}>
+            Reference
           </Button>
           <Button type="button" className="flex-1" variant="outline" onClick={() => setSheet("tutor")}>
             Tutor
           </Button>
-          <Button type="button" className="flex-1" variant="outline" onClick={() => setSheet("refer")}>
-            Reference
+          <Button type="button" className="flex-1" variant="outline" onClick={() => setSheet("companion")}>
+            Companion
           </Button>
           {hasShelf ? (
             <Button type="button" className="flex-1" variant="outline" onClick={() => setSheet("shelf")}>

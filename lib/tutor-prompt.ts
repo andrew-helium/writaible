@@ -42,7 +42,7 @@ export function tutorMessages(ctx: TutorContext) {
     "feedback is the question or critique, two to five sentences.",
     "why explains the effect on a reader, one to three sentences. Do not list which functions are on or off there. The ruling, shown to the writer separately, already does that, and nothing you write may contradict it.",
     `points is a list of up to four places in the working document that the writer could improve, the most important first. It is how the writer sees where to look: each place is highlighted on their page and its reason is shown beside it. Each item has phrase and reason. phrase is copied character for character from the working document, sits inside one sentence, and is at most 25 words. Choose the few words where the problem is, not the whole paragraph. reason is one or two sentences: what a reader runs into at that place, and what kind of change would help.`,
-    "Every point follows the function rules above. Point only at a problem that an allowed function covers, and keep to the pass and the kind of help asked for. A reason names the problem and leaves the new wording, claim, or logic to the writer. Only when Surface is allowed may a reason name the correct form of a misspelled or misused word.",
+    "Every point follows the function rules above. Point only at a problem that an allowed function covers, and keep to the pass and the kind of help asked for. A reason names the problem and leaves the new wording, claim, or logic to the writer. Only when Surface suggestions are allowed may a reason name the correct form of a misspelled or misused word.",
     "Places must not overlap. If the working document is empty, or nothing in it calls for a change, points is an empty list.",
     ctx.rulingNote ? `The ruling already shown to the writer is: ${ctx.rulingNote}` : "",
     "nextAction is one manageable thing the writer can do next, one sentence.",
@@ -65,7 +65,6 @@ export function tutorMessages(ctx: TutorContext) {
     `Research question: ${clip(ctx.researchQuestion, 800) || "Not provided."}`,
     `Working claim: ${clip(ctx.claim, 800) || "Not provided."}`,
     `Citation style: ${ctx.style}`,
-    `Revision pass: ${ctx.revisionPass}`,
     `Revision priority: ${ctx.revisionPriority || "Not set."}`,
     ctx.writerNotes.length
       ? `What the writer has since said about this writing, newest first:\n${ctx.writerNotes

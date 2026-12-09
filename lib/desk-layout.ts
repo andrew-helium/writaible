@@ -50,21 +50,24 @@ export function referenceId(card: CardId) {
   return card.startsWith("refer:") ? card.slice("refer:".length) : null;
 }
 
+/** The reference card every fresh layout starts with. */
+export const FIRST_REFERENCE = "first";
+
+/**
+ * The arrangement a writer starts with, and the one "Reset layout" goes back to: the page, and
+ * beside it one reference card. The card has no page chosen, so on each step it shows the earliest
+ * other page of the project. The sources or citations shelf sits above it on the two steps that
+ * have one. The tutor is closed until the writer adds it.
+ */
 export function defaultLayout(roomy: boolean): DeskLayout {
   return {
-    columns: roomy
-      ? [
-          { id: "col-1", weight: 56, cards: ["paper"] },
-          { id: "col-2", weight: 20, cards: ["shelf"] },
-          { id: "col-3", weight: 24, cards: ["tutor"] },
-        ]
-      : [
-          { id: "col-1", weight: 62, cards: ["paper"] },
-          { id: "col-2", weight: 38, cards: ["shelf", "tutor"] },
-        ],
+    columns: [
+      { id: "col-1", weight: roomy ? 64 : 62, cards: ["paper"] },
+      { id: "col-2", weight: roomy ? 36 : 38, cards: ["shelf", referenceCard(FIRST_REFERENCE), "tutor"] },
+    ],
     heights: {},
-    hidden: [],
-    refs: [],
+    hidden: ["tutor"],
+    refs: [{ id: FIRST_REFERENCE, token: "" }],
   };
 }
 
@@ -88,9 +91,9 @@ export function normalizeLayout(raw: unknown, fallback: DeskLayout): DeskLayout 
     const open = data.columns.some(
       (item) => item && typeof item === "object" && Array.isArray((item as { cards?: unknown }).cards) && (item as { cards: unknown[] }).cards.includes("refer"),
     );
-    if (open) refs.push({ id: "first", token: "" });
+    if (open) refs.push({ id: FIRST_REFERENCE, token: "" });
   }
-  const rename = (card: unknown) => (card === "refer" ? referenceCard("first") : card);
+  const rename = (card: unknown) => (card === "refer" ? referenceCard(FIRST_REFERENCE) : card);
   const known = new Set<CardId>([...FIXED_CARDS, COMPANION_CARD, ...refs.map((ref) => referenceCard(ref.id))]);
 
   const seen = new Set<CardId>();

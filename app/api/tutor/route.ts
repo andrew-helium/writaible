@@ -4,7 +4,7 @@ import { allowRate } from "@/lib/rate-limit";
 import { DEFAULT_TUTOR_ALLOWANCE, STEPS, TUTOR_FUNCTIONS, type StepKey, type TutorAllowance, type TutorFunctionId } from "@/lib/types";
 import { exactPhrase, clip } from "@/lib/text";
 import { TUTOR_SCHEMA, parseModelJson, sanitizeFeedback, tutorMessages } from "@/lib/tutor-prompt";
-import { effectiveAllowance, requestFunction, tutorDecision } from "@/lib/tutor-allowance";
+import { effectiveAllowance, requestFunction, tutorDecision, unansweredTitle } from "@/lib/tutor-allowance";
 import type { WriterNote } from "@/lib/writer-guidance";
 
 const NO_STORE = { "Cache-Control": "private, no-store" };
@@ -50,7 +50,6 @@ function readContext(body: unknown): TutorContext | null {
       : [],
     style: asString(raw.style, 20) || "MLA",
     revisionPriority: asString(raw.revisionPriority, 300),
-    revisionPass: raw.revisionPass === "sentences" ? "sentences" : "argument",
     sectionTitle: asString(raw.sectionTitle, 160),
     unmatchedCitations: Array.isArray(raw.unmatchedCitations)
       ? raw.unmatchedCitations.filter((item): item is string => typeof item === "string").slice(0, 20).map((item) => clip(item, 80))
@@ -136,19 +135,19 @@ export async function POST(request: Request) {
     return json({ ok: false, error: "The tutor needs a writing step. Your draft is unchanged.", retry: true }, 400);
   }
 
-  const decision = tutorDecision(ctx.allowed, ctx.bypass, requestFunction(ctx.step, ctx.helpKind, ctx.revisionPass));
+  const decision = tutorDecision(ctx.allowed, ctx.bypass, requestFunction(ctx.step, ctx.helpKind));
   if (!decision.accepted) {
     const phrase = exactPhrase(ctx.draft, ctx.selection);
     return json({
       ok: true,
       source: "offline",
-      notice: "The tutor declined this because of the functions in Settings. If that reason is not true, say so and the restriction lifts.",
+      notice: "The tutor did not answer because of the functions allowed in Settings.",
       feedback: {
-        label: "Not this help",
+        label: unansweredTitle(ctx.step, ctx.helpKind),
         quotedPhrase: phrase && ctx.draft.includes(phrase) ? phrase : "",
         feedback: decision.reason,
         why: decision.reason,
-        nextAction: "If this reason is not true, say so. That lifts the restriction for this kind of help.",
+        nextAction: "Choose Yes to see an answer anyway.",
         ruling: decision.reason,
         rulingAccepted: false,
         rulingFunction: decision.functionId,

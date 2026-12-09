@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { TopBar } from "@/components/top-bar";
+import { UseLog } from "@/components/use-log";
 import { useProject } from "@/components/project-provider";
 import { Button } from "@/components/ui/button";
 import {
@@ -101,7 +102,15 @@ export function WritingMap() {
       <TopBar />
       <main id="main" className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
         <div className="max-w-xl py-8">
-          <p className="serif text-4xl leading-tight tracking-tight">Start with a little context.</p>
+          <p className="serif text-4xl leading-tight tracking-tight">
+            Start with a little{" "}
+            {/* The word itself opens the two questions. */}
+            <button type="button" className="context-link" onClick={() => setPrompt("questions")}>
+              context
+              <span className="sr-only">: {ready ? "edit your answers to the two questions" : "answer the two questions"}</span>
+            </button>
+            .
+          </p>
           <p className="mt-3 text-sm leading-6 text-muted-foreground">
             These answers help tailor our writing tutor to your needs.
           </p>
@@ -146,12 +155,9 @@ export function WritingMap() {
                   })}
                 </div>
               </div>
+              <UseLog variant="home" className="mt-10" />
             </div>
-          ) : (
-            <Button type="button" className="mt-6" onClick={() => setPrompt("questions")}>
-              Answer the two questions
-            </Button>
-          )}
+          ) : null}
         </div>
 
         <Dialog open={prompt === "questions"} onOpenChange={(open) => !open && setPrompt(null)}>
@@ -230,18 +236,21 @@ export function WritingMap() {
           </DialogContent>
         </Dialog>
 
-        <footer className="mt-12 max-w-2xl text-sm leading-6 text-muted-foreground">
-          <p>
-            Step descriptions are adapted from the Purdue Online Writing Lab’s account of brainstorming, outlining, drafting, revising, editing, and polishing.
-          </p>
-          <p className="mt-2">
-            {WRITING_PROCESS_SOURCE.authors}. “{WRITING_PROCESS_SOURCE.title}.” <cite>{WRITING_PROCESS_SOURCE.site}</cite>, {WRITING_PROCESS_SOURCE.institution},{" "}
-            <a href={WRITING_PROCESS_SOURCE.url} className="underline underline-offset-4">
-              {WRITING_PROCESS_SOURCE.url.replace("https://", "")}
-            </a>
-            . Accessed {WRITING_PROCESS_SOURCE.accessed}.
-          </p>
-        </footer>
+        {/* The step descriptions it credits are not on the page until the two questions are answered. */}
+        {ready ? (
+          <footer className="mt-12 max-w-2xl text-sm leading-6 text-muted-foreground">
+            <p>
+              Step descriptions are adapted from the Purdue Online Writing Lab’s account of brainstorming, outlining, drafting, revising, editing, and polishing.
+            </p>
+            <p className="mt-2">
+              {WRITING_PROCESS_SOURCE.authors}. “{WRITING_PROCESS_SOURCE.title}.” <cite>{WRITING_PROCESS_SOURCE.site}</cite>, {WRITING_PROCESS_SOURCE.institution},{" "}
+              <a href={WRITING_PROCESS_SOURCE.url} className="underline underline-offset-4">
+                {WRITING_PROCESS_SOURCE.url.replace("https://", "")}
+              </a>
+              . Accessed {WRITING_PROCESS_SOURCE.accessed}.
+            </p>
+          </footer>
+        ) : null}
       </main>
     </>
   );

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useProject } from "@/components/project-provider";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { UseLog } from "@/components/use-log";
 import { findCitations, matchingSource, missingFields } from "@/lib/citations";
 import type { TutorFeedback } from "@/lib/offline-tutor";
 import { HELP_CHIPS, type Disposition, type LogEntry, type StepKey, type TutorFunctionId } from "@/lib/types";
@@ -121,7 +122,6 @@ export function TutorPanel({
       outline: project.sections.map((section) => section.title),
       style: project.style,
       revisionPriority: project.revisionPriority,
-      revisionPass: project.revisionPass,
       sectionTitle,
       unmatchedCitations: unmatched,
       missingCitationNotes: missingNotes,
@@ -193,9 +193,15 @@ export function TutorPanel({
     }
   }
 
-  function judge(verdict: "true" | "false") {
+  /**
+   * The writer's answer to "See the answer anyway?" on a reply the tutor held back. Yes lifts the
+   * restriction and asks again. It is saved as the verdict "false" (the reason did not hold), and
+   * No as "true".
+   */
+  function judge(seeAnyway: boolean) {
     if (!activeId || !feedback?.rulingFunction) return;
-    const lift = verdict === "false" ? feedback.rulingFunction : "";
+    const verdict = seeAnyway ? "false" : "true";
+    const lift = seeAnyway ? feedback.rulingFunction : "";
     update((current) => ({
       ...current,
       tutorBypass:
@@ -219,6 +225,8 @@ export function TutorPanel({
 
   const active = project.log.find((entry) => entry.id === activeId);
   const points = feedback?.points ?? [];
+  // The tutor held this one back because of the functions in Settings.
+  const unanswered = Boolean(feedback?.ruling) && !feedback?.rulingAccepted;
 
   return (
     <section aria-labelledby="tutor-heading">
@@ -259,9 +267,6 @@ export function TutorPanel({
       <Button type="button" className="mt-3 w-full" disabled={pending} onClick={() => void ask()}>
         {pending ? "Reading the page…" : "Ask the tutor"}
       </Button>
-      <p className="mt-2 text-xs leading-5 text-muted-foreground">
-        With a Gemini key, this sends your answers about the project, the assignment, your source notes, and the open page to Gemini. Without one, the built-in tutor answers on this device.
-      </p>
       {error ? (
         <div className="mt-3 rounded-xl border border-destructive/40 bg-destructive/5 p-3" role="alert">
           <p className="text-sm">{error}</p>
@@ -272,7 +277,8 @@ export function TutorPanel({
       ) : null}
       {feedback ? (
         <article className="feedback-card mt-3" aria-live="polite">
-          <p className="kicker">{feedback.label}</p>
+          {/* Replies saved before the title changed said "Not this help". */}
+          <p className="kicker">{unanswered && feedback.label === "Not this help" ? "Your question" : feedback.label}</p>
           {feedback.quotedPhrase && points.length === 0 ? (
             <p className="mt-2 text-xs text-muted-foreground">Looking at “{feedback.quotedPhrase}”</p>
           ) : null}
@@ -331,80 +337,90 @@ export function TutorPanel({
             </div>
           ) : null}
           {feedback.nextAction ? <p className="mt-2 text-sm leading-6">Next: {feedback.nextAction}</p> : null}
-          {feedback.ruling ? (
-            <div className="mt-3 rounded-xl border border-border bg-background/60 p-3">
-              <p className="kicker">Why this answer</p>
-              <p className="mt-2 text-sm leading-6">{feedback.ruling}</p>
-              <p className="mt-3 text-xs font-medium">Is this reason true?</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={active?.rulingVerdict === "true" ? "default" : "outline"}
-                  aria-pressed={active?.rulingVerdict === "true"}
-                  disabled={pending}
-                  onClick={() => judge("true")}
-                >
-                  True
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={active?.rulingVerdict === "false" ? "default" : "outline"}
-                  aria-pressed={active?.rulingVerdict === "false"}
-                  disabled={pending}
-                  onClick={() => judge("false")}
-                >
-                  Not true
-                </Button>
-              </div>
-              <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                Not true lifts that restriction, and the tutor answers again.
-              </p>
+          {feedback.why && feedback.why !== feedback.ruling ? (
+            <div className="why-block mt-3">
+              <p className="text-sm font-medium">Why?</p>
+              <p className="mt-1 text-sm leading-6">{feedback.why}</p>
             </div>
           ) : null}
-          {feedback.why && feedback.why !== feedback.ruling ? (
-            <details className="why-block mt-3">
-              <summary className="cursor-pointer text-sm font-medium">Why?</summary>
-              <p className="mt-2 text-sm leading-6">{feedback.why}</p>
+          {feedback.ruling ? (
+            // Closed unless the tutor refused, when this is the whole answer.
+            <details key={activeId ?? "reply"} className="allow-block mt-3" open={feedback.rulingAccepted ? undefined : true}>
+              <summary className="cursor-pointer text-sm font-medium">Am I allowed to answer this?</summary>
+              <p className="mt-2 text-sm leading-6">{feedback.ruling}</p>
+              {unanswered ? (
+                <>
+                  <p className="mt-3 text-xs font-medium">See the answer anyway?</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={active?.rulingVerdict === "false" ? "default" : "outline"}
+                      aria-pressed={active?.rulingVerdict === "false"}
+                      disabled={pending}
+                      onClick={() => judge(true)}
+                    >
+                      Yes
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={active?.rulingVerdict === "true" ? "default" : "outline"}
+                      aria-pressed={active?.rulingVerdict === "true"}
+                      disabled={pending}
+                      onClick={() => judge(false)}
+                    >
+                      No
+                    </Button>
+                  </div>
+                  <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                    Yes lifts this restriction for the project, and the tutor answers.
+                  </p>
+                </>
+              ) : null}
             </details>
           ) : null}
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button type="button" size="sm" onClick={() => mark("used")}>
-              Used
-            </Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => mark("adapted")}>
-              Adapt
-            </Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => mark("unused")}>
-              Didn’t use
-            </Button>
-          </div>
-          <label className="mt-3 block text-xs" htmlFor="tutor-note">
-            What you changed, checked, or decided
-          </label>
-          <Textarea
-            id="tutor-note"
-            value={note}
-            className="mt-1 min-h-16"
-            onChange={(event) => {
-              const value = event.target.value;
-              setNote(value);
-              if (!activeId) return;
-              update((current) => ({
-                ...current,
-                log: current.log.map((entry) => (entry.id === activeId ? { ...entry, changeNote: value, afterText: draft } : entry)),
-              }));
-            }}
-          />
-          {active?.disposition ? (
-            <p className="mt-2 text-xs text-muted-foreground">
-              Marked {active.disposition === "unused" ? "didn’t use" : active.disposition}. You can change this in the AI use log.
-            </p>
-          ) : null}
+          {unanswered ? null : (
+            <>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button type="button" size="sm" onClick={() => mark("used")}>
+                  Used
+                </Button>
+                <Button type="button" size="sm" variant="outline" onClick={() => mark("adapted")}>
+                  Adapt
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => mark("unused")}>
+                  Didn’t use
+                </Button>
+              </div>
+              <label className="mt-3 block text-xs" htmlFor="tutor-note">
+                What you changed, checked, or decided
+              </label>
+              <Textarea
+                id="tutor-note"
+                value={note}
+                className="mt-1 min-h-16"
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setNote(value);
+                  if (!activeId) return;
+                  update((current) => ({
+                    ...current,
+                    log: current.log.map((entry) => (entry.id === activeId ? { ...entry, changeNote: value, afterText: draft } : entry)),
+                  }));
+                }}
+              />
+              {active?.disposition ? (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Marked {active.disposition === "unused" ? "didn’t use" : active.disposition}. You can change this in the full AI use log.
+                </p>
+              ) : null}
+            </>
+          )}
           {notice ? <p className="mt-2 text-xs leading-5 text-muted-foreground">{notice}</p> : null}
         </article>
       ) : null}
+      <UseLog variant="card" className="mt-5 border-t border-border pt-4" />
     </section>
   );
 }

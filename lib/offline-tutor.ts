@@ -25,7 +25,6 @@ export interface TutorContext {
   outline: string[];
   style: string;
   revisionPriority: string;
-  revisionPass: "argument" | "sentences";
   sectionTitle: string;
   unmatchedCitations: string[];
   missingCitationNotes: string[];
@@ -225,7 +224,7 @@ function outline(ctx: TutorContext): TutorFeedback {
         label: "The order stays with you",
         quotedPhrase: quoted,
         feedback:
-          "A recommendation is sitting ahead of the test for it. Structure help is off, so I will not propose a new order. Which part does the reader need before they can judge the recommendation?",
+          "A recommendation is sitting ahead of the test for it. Structural suggestions are off, so I will not propose a new order. Which part does the reader need before they can judge the recommendation?",
         why: "The order decides when a reader is allowed to evaluate the claim.",
         nextAction: "Write the order you want, then read only the section titles.",
       };
@@ -253,7 +252,7 @@ function outline(ctx: TutorContext): TutorFeedback {
     return {
       label: "The order stays with you",
       quotedPhrase: quoted,
-      feedback: `The sections are ${titles.join(", ")}. Structure help is off, so I will not propose a sequence. Which section should the reader meet first?`,
+      feedback: `The sections are ${titles.join(", ")}. Structural suggestions are off, so I will not propose a sequence. Which section should the reader meet first?`,
       why: "The order is a choice about when the reader is allowed to evaluate you.",
       nextAction: "Write the order yourself, then read only the titles.",
     };
@@ -325,7 +324,7 @@ function draft(ctx: TutorContext): TutorFeedback {
 function revise(ctx: TutorContext): TutorFeedback {
   const phrase = quote(ctx);
   const priority = ctx.revisionPriority.trim();
-  if (ctx.revisionPass === "sentences" || ctx.helpKind === "sentences") {
+  if (ctx.helpKind === "sentences") {
     const longSentence = ctx.draft
       .split(/(?<=[.?!])\s/)
       .map((sentence) => sentence.trim())
@@ -333,7 +332,7 @@ function revise(ctx: TutorContext): TutorFeedback {
     const quoted = longSentence ? longSentence.slice(0, 160) : phrase;
     const localExample = ctx.allowed.surface
       ? " A limited example, on another topic: “Gardeners talked more.” Then, as its own sentence, “Those talks changed the vote.”"
-      : " Surface help is off, so I will not offer a rewording.";
+      : " Surface suggestions are off, so I will not offer a rewording.";
     return {
       label: "One sentence, one job",
       quotedPhrase: quoted && ctx.draft.includes(quoted) ? quoted : phrase,
@@ -341,7 +340,7 @@ function revise(ctx: TutorContext): TutorFeedback {
         ? `In the sentence-level pass, this line asks the reader to hold several jobs at once. The issue is load, not vocabulary.${localExample} You can split or tighten your sentence. I will not rewrite it.`
         : ctx.allowed.surface
           ? "Read one sentence aloud and ask what single job it has. If you need a model, split a sentence about a community garden vote into two sentences with one job each, then do the same move here."
-          : "Read one sentence aloud and ask what single job it has. Surface help is off, so the rewording stays with you.",
+          : "Read one sentence aloud and ask what single job it has. Surface suggestions are off, so the rewording stays with you.",
       why: "A reader who is still parsing the sentence cannot yet judge the argument.",
       nextAction: "Change one sentence only. Leave a note in the log about what you changed.",
     };

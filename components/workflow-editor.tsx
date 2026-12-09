@@ -145,18 +145,6 @@ export function WorkflowEditor({ active }: { active: boolean }) {
       <h2 id="workflow-settings-heading" className="serif text-2xl">
         Workflow
       </h2>
-      <p className="mt-2 text-sm leading-6 text-muted-foreground">
-        {customized
-          ? "This project uses your order."
-          : "Suggested order, following the Purdue OWL stages: brainstorm, outline, draft, revise, then polish."}
-        {repeats.length > 1
-          ? ` ${repeats.length} stretches of it repeat.`
-          : repeats.length === 1
-            ? repeats[0].times === null
-              ? " The marked steps repeat until you stop."
-              : ` The marked steps repeat ${repeats[0].times} ${repeats[0].times === 1 ? "time" : "times"}.`
-            : ""}
-      </p>
       <ol className="mt-4 grid gap-2">
         {cards.map((card, index) => {
           const meta = STEP_META[card.step];
