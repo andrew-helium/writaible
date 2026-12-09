@@ -2,16 +2,18 @@ import type {
   ArchivedDraft,
   CitationLink,
   LogEntry,
+  MindLink,
   MindNode,
   OutlineSection,
   Project,
   SourceRecord,
   WorkflowCard,
-  WorkflowLoop,
+  WorkflowRepeat,
 } from "@/lib/types";
-import { DEFAULT_TUTOR_ALLOWANCE, STEPS, TUTOR_FUNCTIONS, type TutorAllowance, type TutorFunctionId } from "@/lib/types";
+import { DEFAULT_TUTOR_ALLOWANCE, STEPS, TUTOR_FUNCTIONS, TUTOR_POINT_LIMIT, type TutorAllowance, type TutorFunctionId } from "@/lib/types";
+import { MIND_LINK_LIMIT, cleanLinks } from "@/lib/mind-map";
 import { plainText } from "@/lib/rich-text";
-import { WORKFLOW_LIMIT, WORKFLOW_NOTE_LIMIT, isStepToken } from "@/lib/workflow";
+import { SECTION_NOTE_LIMIT, WORKFLOW_LIMIT, WORKFLOW_NOTE_LIMIT, cleanRepeats, isStepToken, workflowCards } from "@/lib/workflow";
 
 const SOURCE_ORIGINS = new Set(["manual", "pdf", "zotero"]);
 const SOURCE_KINDS = new Set(["journal", "book", "chapter", "webpage", "report", "other"]);
@@ -48,17 +50,28 @@ function workflowList(value: unknown): WorkflowCard[] | null {
   return cards.length ? cards : null;
 }
 
-function workflowLoop(value: unknown, cards: WorkflowCard[] | null): WorkflowLoop | null {
-  if (!value || typeof value !== "object" || !cards) return null;
-  const raw = value as Partial<WorkflowLoop>;
-  const startId = asString(raw.startId);
-  const endId = asString(raw.endId);
-  if (!cards.some((card) => card.id === startId) || !cards.some((card) => card.id === endId)) return null;
-  if (raw.times === null) return { startId, endId, times: null };
-  if (typeof raw.times === "number" && Number.isInteger(raw.times) && raw.times >= 1) {
-    return { startId, endId, times: Math.min(20, raw.times) };
+function workflowRepeats(raw: Record<string, unknown>, cards: WorkflowCard[] | null): WorkflowRepeat[] {
+  // Projects saved before repeats could be more than one kept a single loop.
+  const saved: unknown[] = Array.isArray(raw.workflowRepeats)
+    ? raw.workflowRepeats
+    : raw.workflowLoop && typeof raw.workflowLoop === "object"
+      ? [{ ...raw.workflowLoop, id: "repeat_1", pass: raw.loopPass, open: raw.loopOpen }]
+      : [];
+  const repeats: WorkflowRepeat[] = [];
+  for (const item of saved.slice(0, WORKFLOW_LIMIT)) {
+    if (!item || typeof item !== "object") continue;
+    const value = item as Partial<WorkflowRepeat>;
+    const times = typeof value.times === "number" && Number.isInteger(value.times) && value.times >= 1 ? value.times : null;
+    repeats.push({
+      id: asString(value.id),
+      startId: asString(value.startId),
+      endId: asString(value.endId),
+      times,
+      pass: typeof value.pass === "number" && value.pass >= 0 ? value.pass : 0,
+      open: value.open !== false,
+    });
   }
-  return { startId, endId, times: null };
+  return cleanRepeats(workflowCards(cards), repeats);
 }
 
 function tutorBypass(value: unknown): TutorFunctionId[] {
@@ -95,17 +108,15 @@ export function emptyProject(): Project {
     wordGoal: 500,
     customOrder: null,
     workflow: null,
-    workflowLoop: null,
-    loopPass: 0,
-    loopOpen: true,
+    workflowRepeats: [],
     brainstormDoc: "",
     mindNodes: [],
+    mindLinks: [],
     researchNotes: "",
     sources: [],
     claim: "",
     sections: [],
     drafts: {},
-    instructorFeedback: "",
     revisionPriority: "",
     revisionPass: "argument",
     snapshots: {},
@@ -149,7 +160,7 @@ function section(value: unknown): OutlineSection | null {
   const raw = value as Partial<OutlineSection>;
   const id = asString(raw.id);
   if (!id) return null;
-  return { id, title: asString(raw.title, "Untitled section") };
+  return { id, title: asString(raw.title, "Untitled section"), note: asString(raw.note).slice(0, SECTION_NOTE_LIMIT) };
 }
 
 function node(value: unknown): MindNode | null {
@@ -164,6 +175,17 @@ function node(value: unknown): MindNode | null {
     y: typeof raw.y === "number" ? raw.y : 40,
     parentId: typeof raw.parentId === "string" ? raw.parentId : null,
   };
+}
+
+function mindLinks(value: unknown, nodes: MindNode[]): MindLink[] {
+  if (!Array.isArray(value)) return [];
+  const links: MindLink[] = [];
+  for (const item of value.slice(0, MIND_LINK_LIMIT)) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Partial<MindLink>;
+    links.push({ id: asString(raw.id), from: asString(raw.from), to: asString(raw.to) });
+  }
+  return cleanLinks(nodes, links);
 }
 
 function logEntry(value: unknown): LogEntry | null {
@@ -190,6 +212,16 @@ function logEntry(value: unknown): LogEntry | null {
     studentRequest: asString(raw.studentRequest),
     draftExcerpt: asString(raw.draftExcerpt),
     quotedPhrase: asString(raw.quotedPhrase),
+    points: (Array.isArray(raw.points) ? raw.points : [])
+      .filter(
+        (item): item is { phrase: string; reason: string } =>
+          Boolean(item) &&
+          typeof item === "object" &&
+          typeof (item as { phrase?: unknown }).phrase === "string" &&
+          typeof (item as { reason?: unknown }).reason === "string",
+      )
+      .slice(0, TUTOR_POINT_LIMIT)
+      .map((item) => ({ phrase: item.phrase.slice(0, 320), reason: item.reason.slice(0, 500) })),
     response: asString(raw.response),
     why: asString(raw.why),
     nextAction: asString(raw.nextAction),
@@ -225,6 +257,9 @@ export function normalizeProject(input: unknown): Project {
   for (const item of sections) {
     if (typeof drafts[item.id] !== "string") drafts[item.id] = "";
   }
+  const mindNodes = Array.isArray(raw.mindNodes)
+    ? raw.mindNodes.map(node).filter((item): item is MindNode => item !== null)
+    : [];
   const snapshots: Project["snapshots"] = {};
   if (raw.snapshots && typeof raw.snapshots === "object") {
     for (const [key, value] of Object.entries(raw.snapshots)) {
@@ -253,13 +288,10 @@ export function normalizeProject(input: unknown): Project {
       ? raw.customOrder.filter((token): token is string => typeof token === "string")
       : null,
     workflow: workflowList(raw.workflow),
-    workflowLoop: workflowLoop(raw.workflowLoop, workflowList(raw.workflow)),
-    loopPass: typeof raw.loopPass === "number" && raw.loopPass >= 0 ? Math.min(100, Math.trunc(raw.loopPass)) : 0,
-    loopOpen: raw.loopOpen !== false,
+    workflowRepeats: workflowRepeats(raw as Record<string, unknown>, workflowList(raw.workflow)),
     brainstormDoc: asString(raw.brainstormDoc),
-    mindNodes: Array.isArray(raw.mindNodes)
-      ? raw.mindNodes.map(node).filter((item): item is MindNode => item !== null)
-      : [],
+    mindNodes,
+    mindLinks: mindLinks(raw.mindLinks, mindNodes),
     researchNotes: asString(raw.researchNotes),
     sources: Array.isArray(raw.sources)
       ? raw.sources.map(source).filter((item): item is SourceRecord => item !== null)
@@ -267,7 +299,6 @@ export function normalizeProject(input: unknown): Project {
     claim: asString(raw.claim),
     sections,
     drafts,
-    instructorFeedback: asString(raw.instructorFeedback),
     revisionPriority: asString(raw.revisionPriority),
     revisionPass: raw.revisionPass === "sentences" ? "sentences" : "argument",
     snapshots,
@@ -346,9 +377,7 @@ export function sampleProject(): Project {
     wordGoal: 1400,
     customOrder: null,
     workflow: null,
-    workflowLoop: null,
-    loopPass: 0,
-    loopOpen: true,
+    workflowRepeats: [],
     brainstormDoc:
       "I keep coming back to two things: Eisenstein’s story of rapid, standardizing change, and Johns’s insistence that local printers and readers resisted that story. I am also curious about oral news that kept circulating after print arrived. The outcome I care about is not how many books existed, but whether people in one city actually started trusting the same text.",
     mindNodes: [
@@ -357,6 +386,7 @@ export function sampleProject(): Project {
       { id: "node_local", text: "Local resistance", x: 500, y: 80, parentId: "node_center" },
       { id: "node_oral", text: "Oral news kept moving", x: 300, y: 340, parentId: "node_center" },
     ],
+    mindLinks: [{ id: "link_news", from: "node_local", to: "node_oral" }],
     researchNotes:
       "Eisenstein argues that print made texts more fixed and let ideas travel farther. Johns argues that printers, correctors, and readers in particular places decided what counted as reliable. Grafton’s notes, from the PDF I saved, talk about scholars still comparing handwritten copies. None of these notes show a study that measures whether a city’s official record became more uniform.",
     sources: [
@@ -423,10 +453,10 @@ export function sampleProject(): Project {
     claim:
       "Print did not simply replace manuscript culture. The interesting change is the tension between a promise of standard texts and the local habits that decided which texts counted.",
     sections: [
-      { id: "sec_intro", title: "Introduction" },
-      { id: "sec_eisenstein", title: "Eisenstein’s claim" },
-      { id: "sec_local", title: "Local resistance" },
-      { id: "sec_synthesis", title: "What the contrast means" },
+      { id: "sec_intro", title: "Introduction", note: "Set up Eisenstein’s claim and say where I part from it." },
+      { id: "sec_eisenstein", title: "Eisenstein’s claim", note: "" },
+      { id: "sec_local", title: "Local resistance", note: "" },
+      { id: "sec_synthesis", title: "What the contrast means", note: "" },
     ],
     drafts: {
       sec_intro:
@@ -438,7 +468,6 @@ export function sampleProject(): Project {
       sec_synthesis:
         "A later study of parish attendance claims the opposite pattern (Rivera 42). I dropped that citation in while taking notes, and I am not sure which saved source it belongs to.",
     },
-    instructorFeedback: "Too much summary. I can hear the historians, but I cannot yet hear your argument.",
     revisionPriority: "Move from describing each historian to saying what the contrast means.",
     revisionPass: "argument",
     snapshots: {},

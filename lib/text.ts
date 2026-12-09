@@ -80,3 +80,51 @@ export function clip(value: string, max: number) {
   if (value.length <= max) return value;
   return value.slice(0, max);
 }
+
+function foldChar(char: string) {
+  if (char === "\u2018" || char === "\u2019" || char === "\u02bc") return "'";
+  if (char === "\u201c" || char === "\u201d") return '"';
+  if (char === "\u2013" || char === "\u2014") return "-";
+  const lower = char.toLowerCase();
+  return lower.length === 1 ? lower : char;
+}
+
+/** Folds case, quote style, and runs of spaces, keeping where each folded character came from. */
+function foldText(text: string) {
+  let folded = "";
+  const from: number[] = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (/\s/.test(char)) {
+      if (folded.endsWith(" ")) continue;
+      folded += " ";
+    } else {
+      folded += foldChar(char);
+    }
+    from.push(index);
+  }
+  return { folded, from };
+}
+
+/**
+ * Finds a phrase a tutor quoted in the page and returns it exactly as the page has it, or "" when
+ * it is not there. A model often changes a quote mark, a capital, or the spacing when it copies,
+ * so those differences are allowed. A match that runs across a line break is refused, because it
+ * cannot be marked as one stretch of a paragraph.
+ */
+export function locatePhrase(draft: string, phrase: string) {
+  const needle = phrase.trim();
+  if (!needle) return "";
+  if (draft.includes(needle)) return needle.includes("\n") ? "" : needle;
+  const page = foldText(draft);
+  let target = foldText(needle).folded.trim();
+  let at = target ? page.folded.indexOf(target) : -1;
+  if (at < 0) {
+    // Quote marks wrapped around the phrase, or sentence punctuation added to its end.
+    target = target.replace(/^["'\s]+/, "").replace(/["'\s.,;:!?]+$/, "");
+    at = target.length >= 8 ? page.folded.indexOf(target) : -1;
+  }
+  if (at < 0) return "";
+  const found = draft.slice(page.from[at], page.from[at + target.length - 1] + 1);
+  return found.includes("\n") ? "" : found;
+}

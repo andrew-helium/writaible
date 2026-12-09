@@ -66,7 +66,7 @@ export function SettingsSheet({
         return;
       }
       setApiKey("");
-      setStatus({ configured: true, model: body.model || status?.model || "gemini-2.5-flash" });
+      setStatus({ configured: true, model: body.model || status?.model || "gemini-3.5-flash" });
       setNotice("Saved in .env.local on this computer. The key is not stored in the browser. Restart the dev server if a tutor request still uses the built-in tutor.");
     } catch {
       setNotice("The key could not be saved.");
@@ -123,10 +123,22 @@ export function SettingsSheet({
               ))}
             </div>
             {showOffloadingWarning(project.tutorAllowance) ? (
-              <p className="mt-4 text-sm leading-6" role="status">
+              <p className="mt-4 text-sm font-bold leading-6 text-red-600" role="status">
                 {OFFLOADING_WARNING}
               </p>
             ) : null}
+            <p className="mt-4 text-xs leading-5 text-muted-foreground">
+              Chen, X. (2026). Layer-sensitive cognitive offloading in generative AI-assisted writing: Supported performance and
+              independent no-AI outcomes. <cite>Frontiers in Psychology</cite>, <i>17</i>, 1906199.{" "}
+              <a
+                className="underline underline-offset-4"
+                href="https://doi.org/10.3389/fpsyg.2026.1906199"
+                target="_blank"
+                rel="noreferrer"
+              >
+                https://doi.org/10.3389/fpsyg.2026.1906199
+              </a>
+            </p>
           </fieldset>
           <section aria-labelledby="gemini-heading" className="border-t border-border pt-6">
             <h2 id="gemini-heading" className="serif text-2xl">

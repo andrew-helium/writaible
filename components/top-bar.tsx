@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ProjectLibrary } from "@/components/project-library";
+import { ResourcesSheet } from "@/components/resources-sheet";
 import { useProject } from "@/components/project-provider";
 import { SettingsSheet } from "@/components/settings-sheet";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ export function TopBar({
   const { project, saveError } = useProject();
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [resourcesOpen, setResourcesOpen] = useState(false);
 
   useEffect(() => {
     const title = projectLabel(project);
@@ -25,6 +27,7 @@ export function TopBar({
   useEffect(() => {
     const open = () => {
       setSettingsOpen(false);
+      setResourcesOpen(false);
       setProjectsOpen(true);
     };
     window.addEventListener("writable-open-projects", open);
@@ -51,6 +54,7 @@ export function TopBar({
             aria-expanded={projectsOpen}
             onClick={() => {
               setSettingsOpen(false);
+              setResourcesOpen(false);
               setProjectsOpen(true);
             }}
           >
@@ -60,9 +64,23 @@ export function TopBar({
             type="button"
             variant="outline"
             size="sm"
+            aria-expanded={resourcesOpen}
+            onClick={() => {
+              setProjectsOpen(false);
+              setSettingsOpen(false);
+              setResourcesOpen(true);
+            }}
+          >
+            Resources
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             aria-expanded={settingsOpen}
             onClick={() => {
               setProjectsOpen(false);
+              setResourcesOpen(false);
               setSettingsOpen(true);
             }}
           >
@@ -72,6 +90,7 @@ export function TopBar({
         </div>
       </div>
       <ProjectLibrary open={projectsOpen} onOpenChange={setProjectsOpen} />
+      <ResourcesSheet open={resourcesOpen} onOpenChange={setResourcesOpen} />
       <SettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} />
       {saveError ? (
         <p className="mx-auto max-w-6xl px-4 pb-2 text-sm text-destructive sm:px-6" role="status">

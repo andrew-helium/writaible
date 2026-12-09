@@ -17,7 +17,7 @@ export function requestFunction(
   if (
     step === "format" ||
     helpKind === "sentences" ||
-    (step === "revise" && revisionPass === "sentences" && helpKind !== "argument" && helpKind !== "instructor")
+    (step === "revise" && revisionPass === "sentences" && helpKind !== "argument")
   ) {
     return "surface";
   }
@@ -26,7 +26,6 @@ export function requestFunction(
     helpKind === "model" ||
     helpKind === "evidence" ||
     helpKind === "argument" ||
-    helpKind === "instructor" ||
     (step === "research" && helpKind === "compare") ||
     (step === "draft" && helpKind !== "start") ||
     step === "revise"
@@ -74,7 +73,7 @@ export function tutorDecision(settings: TutorAllowance, bypass: TutorFunctionId[
 
 export function allowanceInstructions(allowed: TutorAllowance) {
   const lines = [
-    "The writer controls four functions: Surface, Structural, Idea, and Reasoning. A function that is off stays off, even when they ask for that kind of help, unless they have already said a denial of that function was not true.",
+    "The writer controls four functions: Surface, Structure, Idea, and Reasoning. A function that is off stays off, even when they ask for that kind of help, unless they have already said a denial of that function was not true.",
     "Every answer must be willing to say whether the tutoring is given or refused, and must not contradict the ruling that cites these functions.",
   ];
   lines.push(
@@ -84,8 +83,8 @@ export function allowanceInstructions(allowed: TutorAllowance) {
   );
   lines.push(
     allowed.structural
-      ? "Structural is allowed. You may propose outlines, sequencing, and global organization."
-      : "Structural is not allowed. Do not produce an outline, a sequence, or a reorganization. Ask the writer to decide the order.",
+      ? "Structure is allowed. You may propose outlines, sequencing, and global organization."
+      : "Structure is not allowed. Do not produce an outline, a sequence, or a reorganization. Ask the writer to decide the order.",
   );
   lines.push(
     allowed.idea

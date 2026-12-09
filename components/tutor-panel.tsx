@@ -24,6 +24,7 @@ function feedbackFrom(entry: LogEntry | undefined): TutorFeedback | null {
   return {
     label: entry.label,
     quotedPhrase: entry.quotedPhrase,
+    points: entry.points ?? [],
     feedback: entry.response,
     why: entry.why,
     nextAction: entry.nextAction,
@@ -39,14 +40,25 @@ export function TutorPanel({
   sectionTitle,
   draft,
   selection,
-  onQuoted,
+  marksHidden,
+  activePoint,
+  onShowPoint,
+  onHideMarks,
+  onReply,
 }: {
   step: StepKey;
   sectionId: string;
   sectionTitle: string;
   draft: string;
   selection: string;
-  onQuoted: (phrase: string) => void;
+  /** Whether the writer has hidden this reply's highlights in the page. */
+  marksHidden: boolean;
+  /** The place the writer last asked to see, if any. */
+  activePoint: number | null;
+  onShowPoint: (index: number) => void;
+  onHideMarks: (hidden: boolean) => void;
+  /** Called when a new reply arrives. */
+  onReply: () => void;
 }) {
   const { project, update } = useProject();
   const targetKey = `${step}:${sectionId}`;
@@ -108,7 +120,6 @@ export function TutorPanel({
       draft,
       outline: project.sections.map((section) => section.title),
       style: project.style,
-      instructorFeedback: project.instructorFeedback,
       revisionPriority: project.revisionPriority,
       revisionPass: project.revisionPass,
       sectionTitle,
@@ -141,6 +152,7 @@ export function TutorPanel({
         studentRequest: request.trim(),
         draftExcerpt: excerpt(selection.trim() || draft, 400),
         quotedPhrase: body.feedback.quotedPhrase,
+        points: body.feedback.points ?? [],
         response: body.feedback.feedback,
         why: body.feedback.why,
         nextAction: body.feedback.nextAction,
@@ -173,7 +185,7 @@ export function TutorPanel({
       setActiveId(entry.id);
       setNote("");
       setNotice(body.notice);
-      onQuoted(body.feedback.quotedPhrase);
+      onReply();
     } catch {
       setError("The tutor didn’t respond. Your draft is unchanged.");
     } finally {
@@ -206,6 +218,7 @@ export function TutorPanel({
   }
 
   const active = project.log.find((entry) => entry.id === activeId);
+  const points = feedback?.points ?? [];
 
   return (
     <section aria-labelledby="tutor-heading">
@@ -247,7 +260,7 @@ export function TutorPanel({
         {pending ? "Reading the page…" : "Ask the tutor"}
       </Button>
       <p className="mt-2 text-xs leading-5 text-muted-foreground">
-        The built-in tutor answers on this device. After a Gemini key is added, this sends the assignment, your source notes, and the open page to Gemini.
+        With a Gemini key, this sends your answers about the project, the assignment, your source notes, and the open page to Gemini. Without one, the built-in tutor answers on this device.
       </p>
       {error ? (
         <div className="mt-3 rounded-xl border border-destructive/40 bg-destructive/5 p-3" role="alert">
@@ -260,8 +273,63 @@ export function TutorPanel({
       {feedback ? (
         <article className="feedback-card mt-3" aria-live="polite">
           <p className="kicker">{feedback.label}</p>
-          {feedback.quotedPhrase ? <p className="mt-2 text-xs text-muted-foreground">Looking at “{feedback.quotedPhrase}”</p> : null}
+          {feedback.quotedPhrase && points.length === 0 ? (
+            <p className="mt-2 text-xs text-muted-foreground">Looking at “{feedback.quotedPhrase}”</p>
+          ) : null}
           {feedback.feedback !== feedback.ruling ? <p className="mt-2 text-sm leading-6">{feedback.feedback}</p> : null}
+          {points.length > 0 ? (
+            <div className="mt-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="kicker">Places to look</p>
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground underline underline-offset-4"
+                  aria-pressed={marksHidden}
+                  onClick={() => onHideMarks(!marksHidden)}
+                >
+                  {marksHidden ? "Show highlights" : "Hide highlights"}
+                </button>
+              </div>
+              <ol className="tutor-points">
+                {points.map((point, index) => {
+                  const present = draft.includes(point.phrase);
+                  const body = (
+                    <>
+                      <span className="tutor-point-n" aria-hidden="true">
+                        {index + 1}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="tutor-point-quote">“{point.phrase}”</span>
+                        <span className="mt-1 block text-sm leading-6">{point.reason}</span>
+                        {present ? null : (
+                          <span className="mt-1 block text-xs text-muted-foreground">You have changed this wording since.</span>
+                        )}
+                      </span>
+                    </>
+                  );
+                  return (
+                    <li key={`${index}-${point.phrase}`}>
+                      {present && !marksHidden ? (
+                        <button
+                          type="button"
+                          className="tutor-point"
+                          aria-current={activePoint === index ? "true" : undefined}
+                          onClick={() => onShowPoint(index)}
+                        >
+                          {body}
+                        </button>
+                      ) : (
+                        <div className="tutor-point is-still">{body}</div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                Each place is highlighted with its number in the page. Choose one to jump to it.
+              </p>
+            </div>
+          ) : null}
           {feedback.nextAction ? <p className="mt-2 text-sm leading-6">Next: {feedback.nextAction}</p> : null}
           {feedback.ruling ? (
             <div className="mt-3 rounded-xl border border-border bg-background/60 p-3">

@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
-import { ArrowLeft } from "lucide-react";
+import { Plus, X } from "lucide-react";
+import { DeskWorkspace, useDeskLayout, type DeskCardSpec } from "@/components/desk-workspace";
 import { FormatShelf } from "@/components/format-shelf";
 import { MindMap } from "@/components/mind-map";
 import { OutlineBoard } from "@/components/outline-board";
@@ -11,15 +12,22 @@ import { PaperEditor } from "@/components/paper-editor";
 import { useProject } from "@/components/project-provider";
 import { ReferPanel } from "@/components/refer-panel";
 import { SourceShelf } from "@/components/source-shelf";
+import { STEP_HREFS, StepRail } from "@/components/step-rail";
 import { TopBar } from "@/components/top-bar";
 import { TutorPanel } from "@/components/tutor-panel";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { joinedDraft } from "@/lib/project-data";
-import { STEP_META, type StepKey } from "@/lib/types";
-import { appendParagraph, plainText } from "@/lib/rich-text";
-import { cleanLoop, loopBounds, workflowCards } from "@/lib/workflow";
+import { STEP_META, type StepKey, type WorkflowRepeat } from "@/lib/types";
+import { appendPicture, plainText } from "@/lib/rich-text";
+import { COMPANION_CARD, REFERENCE_LIMIT, addReference, isCardShown, referenceCard, referenceId, removeReference, setReferenceToken, showCard, type CardId } from "@/lib/desk-layout";
+import { CompanionTracker } from "@/components/companion-store";
+import { WritingCompanion } from "@/components/writing-companion";
+import { projectWordCount } from "@/lib/project-data";
+import { nextReference, referenceSources, resolveReference } from "@/lib/reference";
+import { createId } from "@/lib/text";
+import { cleanRepeats, repeatBounds, workflowCards } from "@/lib/workflow";
 import { cn } from "cn";
 
 export type Desk =
@@ -31,91 +39,102 @@ export type Desk =
   | { kind: "revise" }
   | { kind: "format" };
 
-type PanelMode = "tutor" | "refer" | "both";
-type SheetName = "tutor" | "refer" | "shelf" | null;
+type SheetName = "tutor" | "refer" | "shelf" | "companion" | null;
 
-const STEP_HREFS: Record<StepKey, string> = {
-  brainstorm: "/workspace/brainstorm",
-  research: "/workspace/research",
-  outline: "/workspace/outline",
-  draft: "/workspace/draft",
-  revise: "/workspace/revise",
-  format: "/workspace/format",
-};
-
-function LoopCue({ step }: { step: StepKey }) {
+function RepeatCue({ step }: { step: StepKey }) {
   const router = useRouter();
   const { project, update } = useProject();
   const cards = workflowCards(project.workflow);
-  const loop = cleanLoop(cards, project.workflowLoop);
-  const bounds = loopBounds(cards, loop);
-  if (!loop || !bounds || !project.loopOpen) return null;
-  const inside = cards.slice(bounds.start, bounds.end + 1).some((card) => card.step === step);
-  if (!inside) return null;
-  const start = cards[bounds.start];
-  const end = cards[bounds.end];
-  const atEnd = end.step === step;
-  const finished = loop.times !== null && project.loopPass >= loop.times;
-  return (
-    <div className="mt-3 max-w-xl rounded-xl border border-border p-3 text-sm leading-6">
-      <p>
-        Loop from {STEP_META[start.step].label} to {STEP_META[end.step].label}.{" "}
-        {loop.times === null
-          ? "It repeats until you stop."
-          : `Set for ${loop.times} ${loop.times === 1 ? "repeat" : "repeats"}. Completed ${Math.min(project.loopPass, loop.times)}.`}
-      </p>
-      {atEnd ? (
-        <div className="mt-2 flex flex-wrap gap-2">
-          {finished ? (
-            <Link href="/" className="text-sm underline underline-offset-4">
-              The repeats are done. Back to the project.
+  const repeats = cleanRepeats(cards, project.workflowRepeats);
+  const change = (id: string, patch: Partial<WorkflowRepeat>) =>
+    update((current) => ({
+      ...current,
+      workflowRepeats: current.workflowRepeats.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    }));
+  const cues = repeats.map((repeat) => {
+    const bounds = repeatBounds(cards, repeat);
+    if (!bounds || !repeat.open) return null;
+    if (!cards.slice(bounds.start, bounds.end + 1).some((card) => card.step === step)) return null;
+    const start = cards[bounds.start];
+    const end = cards[bounds.end];
+    const atEnd = end.step === step;
+    const finished = repeat.times !== null && repeat.pass >= repeat.times;
+    const span =
+      bounds.start === bounds.end
+        ? STEP_META[start.step].label
+        : `${STEP_META[start.step].label} to ${STEP_META[end.step].label}`;
+    return (
+      <div key={repeat.id} className="mt-3 max-w-xl rounded-xl border border-border p-3 text-sm leading-6">
+        <p>
+          Repeating {span}.{" "}
+          {repeat.times === null
+            ? "It repeats until you stop."
+            : `Set for ${repeat.times} ${repeat.times === 1 ? "repeat" : "repeats"}. Completed ${Math.min(repeat.pass, repeat.times)}.`}
+        </p>
+        {finished ? (
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p>The repeats are done.</p>
+            <Button type="button" size="sm" variant="outline" onClick={() => change(repeat.id, { pass: 0 })}>
+              Reset repeats
+            </Button>
+            <Link href="/" className="underline underline-offset-4">
+              Back to the project
             </Link>
-          ) : (
+          </div>
+        ) : atEnd ? (
+          <div className="mt-2 flex flex-wrap gap-2">
             <Button
               type="button"
               size="sm"
               onClick={() => {
-                update((current) => ({ ...current, loopPass: current.loopPass + 1 }));
+                change(repeat.id, { pass: repeat.pass + 1 });
                 router.push(STEP_HREFS[start.step]);
               }}
             >
               Repeat from {STEP_META[start.step].label}
             </Button>
-          )}
-          {loop.times === null ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                update((current) => ({ ...current, loopOpen: false }));
-                router.push("/");
-              }}
-            >
-              Stop
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
+            {repeat.times === null ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  change(repeat.id, { open: false });
+                  router.push("/");
+                }}
+              >
+                Stop
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  });
+  return <>{cues}</>;
 }
 
+// From this width up the workspace is cards the writer arranges. Below it, panels open as sheets.
+const WIDE = "(min-width: 820px)";
+
 function subscribeWide(callback: () => void) {
-  const media = window.matchMedia("(min-width: 1100px)");
+  const media = window.matchMedia(WIDE);
   media.addEventListener("change", callback);
   return () => media.removeEventListener("change", callback);
 }
 
 export function Workspace({ desk }: { desk: Desk }) {
-  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia("(min-width: 1100px)").matches, () => true);
+  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => true);
   const { project, update } = useProject();
   const [brainstormView, setBrainstormView] = useState<"document" | "map">("document");
   const [focus, setFocus] = useState<string>("whole");
   const [selection, setSelection] = useState("");
-  const [quoteState, setQuoteState] = useState<{ key: string; phrase: string | null }>({ key: "", phrase: null });
-  const [panel, setPanel] = useState<PanelMode>("tutor");
+  // Set when the writer hides or shows the tutor's highlights for the open page.
+  const [marksHidden, setMarksHidden] = useState<{ key: string; hidden: boolean }>({ key: "", hidden: false });
+  const [focusState, setFocusState] = useState<{ key: string; index: number; tick: number } | null>(null);
+  const { layout, setLayout, resetLayout } = useDeskLayout();
   const [sheet, setSheet] = useState<SheetName>(null);
+  const [sheetToken, setSheetToken] = useState("");
   const [compare, setCompare] = useState(false);
 
   const section = desk.kind === "section" ? project.sections.find((item) => item.id === desk.sectionId) : undefined;
@@ -137,7 +156,7 @@ export function Workspace({ desk }: { desk: Desk }) {
       : activeSectionId && activeSectionId !== "whole"
         ? project.sections.find((item) => item.id === activeSectionId)?.title || "Section"
         : desk.kind === "revise" || desk.kind === "format" || desk.kind === "draft"
-          ? "Whole paper"
+          ? "All sections"
           : "";
 
   function draftText() {
@@ -185,10 +204,10 @@ export function Workspace({ desk }: { desk: Desk }) {
     if (desk.kind === "brainstorm" && brainstormView === "map") {
       return (
         <MindMap
-          onUseInDocument={(text) =>
+          onUsePicture={(src, alt, width, height) =>
             update((current) => ({
               ...current,
-              brainstormDoc: appendParagraph(current.brainstormDoc, text),
+              brainstormDoc: appendPicture(current.brainstormDoc, src, alt, width, height),
             }))
           }
         />
@@ -200,7 +219,9 @@ export function Workspace({ desk }: { desk: Desk }) {
           id="brainstorm-doc"
           label="Brainstorm document"
           value={project.brainstormDoc}
-          highlight={highlight}
+          highlights={highlights}
+          numbered={numbered}
+          focusPoint={focusPoint}
           placeholder="What caught your attention in the assignment?"
           onSelect={setSelection}
           onChange={(value) => update((current) => ({ ...current, brainstormDoc: value }))}
@@ -213,7 +234,9 @@ export function Workspace({ desk }: { desk: Desk }) {
           id="research-notes"
           label="Research notes"
           value={project.researchNotes}
-          highlight={highlight}
+          highlights={highlights}
+          numbered={numbered}
+          focusPoint={focusPoint}
           placeholder="What did each source study, what did it find, and what can it not tell you?"
           onSelect={setSelection}
           onChange={(value) => update((current) => ({ ...current, researchNotes: value }))}
@@ -224,7 +247,7 @@ export function Workspace({ desk }: { desk: Desk }) {
     if (desk.kind === "draft" && project.sections.length === 0) {
       return (
         <p className="text-sm leading-6 text-muted-foreground">
-          Add sections in Outlining. Each one opens as its own page here, and renaming a section keeps the page attached.
+          Add sections in Outline. Each one opens as its own page here, and renaming a section keeps the page attached.
         </p>
       );
     }
@@ -240,11 +263,14 @@ export function Workspace({ desk }: { desk: Desk }) {
                     Open card
                   </Link>
                 </div>
+                {item.note.trim() ? <p className="section-note mb-3">{item.note}</p> : null}
               <PaperEditor
                 id={`draft-${item.id}`}
                 label={item.title || "Section draft"}
                 value={project.drafts[item.id] ?? ""}
-                highlight={highlight}
+                highlights={highlights}
+          numbered={numbered}
+          focusPoint={focusPoint}
                 compact
                 placeholder="Write this section. The other sections keep their own pages."
                 onSelect={setSelection}
@@ -261,7 +287,9 @@ export function Workspace({ desk }: { desk: Desk }) {
         id={`draft-${id}`}
         label={activeTitle || "Draft"}
         value={project.drafts[id] ?? ""}
-        highlight={highlight}
+        highlights={highlights}
+          numbered={numbered}
+          focusPoint={focusPoint}
         placeholder="Write this section in your own words."
         onSelect={setSelection}
         onChange={(value) => setSectionText(id, value)}
@@ -272,11 +300,26 @@ export function Workspace({ desk }: { desk: Desk }) {
   const snapshotKey = activeSectionId || step;
   const snapshot = project.snapshots[snapshotKey];
   const quoteKey = `${step}:${snapshotKey}`;
-  const rememberedQuote = project.log.find(
+  // The page shows what the tutor's latest reply for it pointed at: a numbered mark for each place
+  // it gave a reason for, or the one phrase it quoted.
+  const lastReply = project.log.find(
     (entry) => entry.step === step && entry.sectionId === snapshotKey && entry.source !== "self",
-  )?.quotedPhrase;
-  const highlight = quoteState.key === quoteKey ? (quoteState.phrase ?? rememberedQuote ?? "") : (rememberedQuote ?? "");
-  const onQuoted = (phrase: string) => setQuoteState({ key: quoteKey, phrase });
+  );
+  const replyPoints = lastReply?.points ?? [];
+  const numbered = replyPoints.length > 0;
+  const marksKey = `${quoteKey}:${lastReply?.id ?? ""}`;
+  const hidden = marksHidden.key === marksKey && marksHidden.hidden;
+  const highlights = hidden
+    ? []
+    : numbered
+      ? replyPoints.map((point) => point.phrase)
+      : lastReply?.quotedPhrase
+        ? [lastReply.quotedPhrase]
+        : [];
+  const focusPoint = !hidden && focusState && focusState.key === quoteKey ? focusState : null;
+  const showPoint = (index: number) =>
+    setFocusState((current) => ({ key: quoteKey, index, tick: (current?.tick ?? 0) + 1 }));
+  const setHidden = (value: boolean) => setMarksHidden({ key: marksKey, hidden: value });
 
   const cards = workflowCards(project.workflow);
   const here = cards.findIndex((card) => card.step === step);
@@ -299,24 +342,81 @@ export function Workspace({ desk }: { desk: Desk }) {
       sectionTitle={activeTitle || heading}
       draft={draft}
       selection={selection}
-      onQuoted={onQuoted}
+      marksHidden={hidden}
+      activePoint={focusPoint?.index ?? null}
+      onShowPoint={showPoint}
+      onHideMarks={setHidden}
+      onReply={() => setFocusState(null)}
     />
   );
-  const refer = <ReferPanel currentToken={token} />;
+  // Below the width where cards can be arranged, one reference opens as a sheet and keeps its own choice.
+  const refer = <ReferPanel currentToken={token} token={sheetToken} onToken={setSheetToken} heading />;
+  const sources = referenceSources(project);
+  // A reference card set to the page that is open has nothing to add on this step, so it is left out here.
+  const references = layout.refs.flatMap((ref) => {
+    const source = resolveReference(ref.token, sources, token);
+    return source ? [{ ...ref, card: referenceCard(ref.id), source }] : [];
+  });
+  const newReference = layout.refs.length < REFERENCE_LIMIT ? nextReference(sources, token, references.map((ref) => ref.source.token)) : null;
   const shelf = desk.kind === "research" ? <SourceShelf /> : desk.kind === "format" ? <FormatShelf text={draft} /> : null;
+
+  const shelfTitle = desk.kind === "research" ? "Sources" : "Citations";
+  const paper = (
+    <>
+      {compare ? (
+        <div className="mb-6 rounded-xl border border-border bg-background/60 p-3">
+          <p className="kicker mb-2">Before</p>
+          <div className="serif whitespace-pre-wrap text-base leading-7 text-muted-foreground">
+            {snapshot?.before || "No earlier version is marked yet. Use “Mark this version as before,” or ask the tutor."}
+          </div>
+          <p className="kicker mt-4">After</p>
+          <p className="text-sm text-muted-foreground">The page below is the current version. Edits here write back to the draft card.</p>
+        </div>
+      ) : null}
+      {editors()}
+    </>
+  );
+  // The companion picks up its pace while the open page is changing.
+  const companion = <WritingCompanion activity={draft.length} />;
+  const deskCards: DeskCardSpec[] = [
+    { id: "paper", title: "Page", closable: false, body: paper },
+    ...(shelf ? [{ id: "shelf" as const, title: shelfTitle, closable: true, body: shelf }] : []),
+    { id: "tutor", title: "Tutor", closable: true, body: tutor },
+    { id: COMPANION_CARD, title: "Writing Companion", closable: true, body: companion },
+    ...references.map((ref) => ({
+      id: ref.card,
+      title: `Reference: ${ref.source.label}`,
+      closable: true,
+      body: (
+        <ReferPanel
+          currentToken={token}
+          token={ref.source.token}
+          onToken={(next) => setLayout(setReferenceToken(layout, ref.id, next))}
+        />
+      ),
+    })),
+  ];
+  const toggles = deskCards.filter((card) => card.closable);
+  const words = projectWordCount(project);
+  // The tutor and the shelf close and reopen. A reference card is removed, and a new one can be added.
+  const setCardShown = (id: CardId, show: boolean) => {
+    const reference = referenceId(id);
+    setLayout(reference !== null && !show ? removeReference(layout, reference) : showCard(layout, id, show));
+  };
 
   return (
     <>
       <TopBar />
-      <main id="main" className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+      <div className="md:flex">
+      <StepRail current={step} />
+      <CompanionTracker projectId={project.id} words={words} />
+      <main id="main" className={cn("w-full min-w-0 py-6", wide ? "px-3 lg:px-4" : "mx-auto max-w-6xl px-4 sm:px-6")}>
         <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-2">
-            <Link href="/" aria-label="Project home" className="mt-1.5 grid size-10 shrink-0 place-items-center rounded-full border border-border">
-              <ArrowLeft aria-hidden="true" />
-            </Link>
             <div className="min-w-0">
               <h1 className="serif text-4xl tracking-tight">{heading}</h1>
-              <LoopCue step={step} />
+              <RepeatCue step={step} />
+              {desk.kind === "section" && section?.note.trim() ? <p className="section-note max-w-xl">{section.note}</p> : null}
               {desk.kind === "format" ? <p className="mt-1 text-sm">Style: {project.style}</p> : null}
             </div>
           </div>
@@ -347,7 +447,7 @@ export function Workspace({ desk }: { desk: Desk }) {
                   value={project.sections.some((item) => item.id === focus) || focus === "whole" ? focus : "whole"}
                   onChange={(event) => setFocus(event.target.value)}
                 >
-                  <option value="whole">Whole paper</option>
+                  <option value="whole">All sections</option>
                   {project.sections.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.title || "Untitled section"}
@@ -356,15 +456,41 @@ export function Workspace({ desk }: { desk: Desk }) {
                 </select>
               </>
             ) : null}
-            <Button type="button" size="sm" variant={panel === "tutor" ? "default" : "outline"} aria-pressed={panel === "tutor"} onClick={() => setPanel("tutor")}>
-              Tutor
-            </Button>
-            <Button type="button" size="sm" variant={panel === "refer" ? "default" : "outline"} aria-pressed={panel === "refer"} onClick={() => setPanel("refer")}>
-              Reference
-            </Button>
-            <Button type="button" size="sm" variant={panel === "both" ? "default" : "outline"} aria-pressed={panel === "both"} onClick={() => setPanel("both")}>
-              Both
-            </Button>
+            {wide
+              ? toggles.map((card) =>
+                  !isCardShown(layout, card.id) ? (
+                    <Button key={card.id} type="button" size="sm" variant="outline" onClick={() => setCardShown(card.id, true)}>
+                      <Plus aria-hidden="true" />
+                      {card.title}
+                    </Button>
+                  ) : (
+                    <span key={card.id} className="card-chip">
+                      {card.title}
+                      <button type="button" aria-label={`Close ${card.title}`} title="Close" onClick={() => setCardShown(card.id, false)}>
+                        <X aria-hidden="true" />
+                      </button>
+                    </span>
+                  ),
+                )
+              : null}
+            {wide ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!newReference}
+                title={newReference ? undefined : `Up to ${REFERENCE_LIMIT} references can be open`}
+                onClick={() => newReference && setLayout(addReference(layout, createId("ref").replace(/[^\w-]/g, ""), newReference.token))}
+              >
+                <Plus aria-hidden="true" />
+                Reference
+              </Button>
+            ) : null}
+            {wide ? (
+              <button type="button" className="text-xs text-muted-foreground underline underline-offset-4" onClick={resetLayout}>
+                Reset layout
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -383,15 +509,6 @@ export function Workspace({ desk }: { desk: Desk }) {
                 ? "This pass looks at the argument, the evidence, and the organization."
                 : "This pass looks at sentence clarity, grammar, and mechanics."}
             </p>
-            <label className="text-sm font-medium" htmlFor="instructor-feedback">
-              Instructor feedback
-            </label>
-            <Textarea
-              id="instructor-feedback"
-              value={project.instructorFeedback}
-              placeholder="Paste the comment you were given."
-              onChange={(event) => update((current) => ({ ...current, instructorFeedback: event.target.value }))}
-            />
             <label className="text-sm font-medium" htmlFor="revision-priority">
               Revision priority
             </label>
@@ -425,31 +542,18 @@ export function Workspace({ desk }: { desk: Desk }) {
           </div>
         ) : null}
 
-        <div className={`desk-grid ${hasShelf ? "with-shelf" : "no-shelf"}`}>
-          <div className="paper-sheet min-w-0">
-            {compare ? (
-              <div className="mb-6 rounded-xl border border-border bg-background/60 p-3">
-                <p className="kicker mb-2">Before</p>
-                <div className="serif whitespace-pre-wrap text-base leading-7 text-muted-foreground">
-                  {snapshot?.before || "No earlier version is marked yet. Use “Mark this version as before,” or ask the tutor."}
-                </div>
-                <p className="kicker mt-4">After</p>
-                <p className="text-sm text-muted-foreground">The page below is the current version. Edits here write back to the draft card.</p>
-              </div>
-            ) : null}
-            {editors()}
-          </div>
-          {wide && shelf ? <aside className="desk-side side-panel">{shelf}</aside> : null}
-          {wide ? (
-            <aside className="desk-side grid content-start gap-4">
-              {panel !== "refer" ? <div className="side-panel">{tutor}</div> : null}
-              {panel !== "tutor" ? <div className="side-panel">{refer}</div> : null}
-            </aside>
-          ) : null}
-        </div>
+        {wide ? (
+          <DeskWorkspace cards={deskCards} layout={layout} onLayout={setLayout} onClose={(id) => setCardShown(id, false)} />
+        ) : (
+          <div className="paper-sheet min-w-0">{paper}</div>
+        )}
       </main>
+      </div>
       {wide ? null : (
         <div className="mobile-desk">
+          <Button type="button" className="flex-1" variant="outline" onClick={() => setSheet("companion")}>
+            Companion
+          </Button>
           <Button type="button" className="flex-1" variant="outline" onClick={() => setSheet("tutor")}>
             Tutor
           </Button>
@@ -467,11 +571,22 @@ export function Workspace({ desk }: { desk: Desk }) {
       <Sheet open={sheet !== null} onOpenChange={(open) => !open && setSheet(null)}>
         <SheetContent side="bottom" className="flex !h-[min(85dvh,720px)] !max-h-[85dvh] flex-col overflow-hidden sm:!max-w-none">
           <SheetHeader className="sr-only">
-            <SheetTitle>{sheet === "refer" ? "Reference" : sheet === "shelf" ? (desk.kind === "research" ? "Sources" : "Citations") : "Tutor"}</SheetTitle>
+            <SheetTitle>
+              {sheet === "refer"
+                ? "Reference"
+                : sheet === "shelf"
+                  ? desk.kind === "research"
+                    ? "Sources"
+                    : "Citations"
+                  : sheet === "companion"
+                    ? "Writing Companion"
+                    : "Tutor"}
+            </SheetTitle>
           </SheetHeader>
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
             {sheet === "tutor" ? tutor : null}
             {sheet === "refer" ? refer : null}
+            {sheet === "companion" ? companion : null}
             {sheet === "shelf" ? shelf : null}
           </div>
           <div className="border-t border-border p-3">

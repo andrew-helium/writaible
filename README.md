@@ -19,7 +19,7 @@ Open the address the dev server prints. Projects stay in that browser. `npm test
 
 With no key set, the tutor is built in. It quotes the open page and asks a next question. That page stays on this device, and the AI use log labels the note as an on-device prompt.
 
-To use Gemini later, copy `.env.example` to `.env.local`, set `GEMINI_API_KEY`, and restart the dev server. The key stays in that file. The server reads it and sends it to Google only as the `x-goog-api-key` header. Optional: `GEMINI_MODEL` (the default is `gemini-2.5-flash`). A failed or refused call leaves the draft as you left it, and you can try again.
+To use Gemini later, copy `.env.example` to `.env.local`, set `GEMINI_API_KEY`, and restart the dev server. The key stays in that file. The server reads it and sends it to Google only as the `x-goog-api-key` header. Optional: `GEMINI_MODEL` (the default is `gemini-3.5-flash`; if that model is retired or overloaded, the server falls back to `gemini-flash-latest`). A failed or refused call leaves the draft as you left it, and you can try again.
 
 ## What is saved
 

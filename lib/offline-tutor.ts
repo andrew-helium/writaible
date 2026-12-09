@@ -1,4 +1,4 @@
-import { DEFAULT_TUTOR_ALLOWANCE, type StepKey, type TutorAllowance, type TutorFunctionId } from "@/lib/types";
+import { DEFAULT_TUTOR_ALLOWANCE, type StepKey, type TutorAllowance, type TutorFunctionId, type TutorPoint } from "@/lib/types";
 import { exactPhrase } from "@/lib/text";
 import type { WriterNote } from "@/lib/writer-guidance";
 
@@ -24,7 +24,6 @@ export interface TutorContext {
   draft: string;
   outline: string[];
   style: string;
-  instructorFeedback: string;
   revisionPriority: string;
   revisionPass: "argument" | "sentences";
   sectionTitle: string;
@@ -42,6 +41,8 @@ export interface TutorFeedback {
   feedback: string;
   why: string;
   nextAction: string;
+  /** Places in the page to look at, each with its reason. The built-in tutor gives none. */
+  points?: TutorPoint[];
   ruling?: string;
   rulingAccepted?: boolean;
   rulingFunction?: TutorFunctionId | "";
@@ -224,7 +225,7 @@ function outline(ctx: TutorContext): TutorFeedback {
         label: "The order stays with you",
         quotedPhrase: quoted,
         feedback:
-          "A recommendation is sitting ahead of the test for it. Structural help is off, so I will not propose a new order. Which part does the reader need before they can judge the recommendation?",
+          "A recommendation is sitting ahead of the test for it. Structure help is off, so I will not propose a new order. Which part does the reader need before they can judge the recommendation?",
         why: "The order decides when a reader is allowed to evaluate the claim.",
         nextAction: "Write the order you want, then read only the section titles.",
       };
@@ -252,7 +253,7 @@ function outline(ctx: TutorContext): TutorFeedback {
     return {
       label: "The order stays with you",
       quotedPhrase: quoted,
-      feedback: `The sections are ${titles.join(", ")}. Structural help is off, so I will not propose a sequence. Which section should the reader meet first?`,
+      feedback: `The sections are ${titles.join(", ")}. Structure help is off, so I will not propose a sequence. Which section should the reader meet first?`,
       why: "The order is a choice about when the reader is allowed to evaluate you.",
       nextAction: "Write the order yourself, then read only the titles.",
     };
@@ -323,7 +324,6 @@ function draft(ctx: TutorContext): TutorFeedback {
 
 function revise(ctx: TutorContext): TutorFeedback {
   const phrase = quote(ctx);
-  const instructor = ctx.instructorFeedback.trim();
   const priority = ctx.revisionPriority.trim();
   if (ctx.revisionPass === "sentences" || ctx.helpKind === "sentences") {
     const longSentence = ctx.draft
@@ -346,27 +346,6 @@ function revise(ctx: TutorContext): TutorFeedback {
       nextAction: "Change one sentence only. Leave a note in the log about what you changed.",
     };
   }
-  if (instructor && /summary/i.test(instructor)) {
-    const snippet = instructor.length > 80 ? `${instructor.slice(0, 80).trimEnd()}…` : instructor;
-    return {
-      label: "Summary to a claim",
-      quotedPhrase: phrase,
-      feedback: `Your instructor wrote “${snippet}.” In this paragraph, where do you move from describing the author’s finding to explaining what it means for your argument?`,
-      why: "Summary shows you understood the source. The argument starts at the sentence where you use that understanding.",
-      nextAction: priority
-        ? `Use your priority — “${priority}” — and mark the first sentence that is yours rather than the source’s.`
-        : "Mark the last sentence that only reports a source, and write the next sentence as your own claim about it.",
-    };
-  }
-  if (instructor) {
-    return {
-      label: "A comment, as a task",
-      quotedPhrase: phrase,
-      feedback: `Your instructor wrote “${instructor.slice(0, 240)}.” Pointing at ${phrase ? `“${phrase}”` : "this passage"}, the effect on a reader is that the comment stays general until you name the sentence it touches. What can you do in this passage that would answer that comment?`,
-      why: "A broad comment becomes useful when it names a place and a change you can finish in one sitting.",
-      nextAction: "Turn the comment into one task you can complete in this section, and write that task in your note.",
-    };
-  }
   return {
     label: "Where the reader stalls",
     quotedPhrase: phrase,
@@ -374,7 +353,9 @@ function revise(ctx: TutorContext): TutorFeedback {
       ? `Reading “${phrase},” I can follow the information and not yet the reason it is here. What should a reader think or question after this sentence that they could not think before it?`
       : "What should a reader be able to do after this section that they could not do before it?",
     why: "Organization problems show up as passages that inform without changing the reader’s position.",
-    nextAction: "Name the job of the passage in a few words, then cut or move any sentence that does a different job.",
+    nextAction: priority
+      ? `Keep your priority in view: “${priority}.” Name the job of the passage in a few words, then cut or move any sentence that does a different job.`
+      : "Name the job of the passage in a few words, then cut or move any sentence that does a different job.",
   };
 }
 

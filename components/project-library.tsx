@@ -37,7 +37,7 @@ export function ProjectLibrary({
   onOpenChange: (open: boolean) => void;
 }) {
   const router = useRouter();
-  const { project, projects, openProject, createProject, deleteProject } = useProject();
+  const { project, projects, openProject, createProject, createSampleProject, deleteProject } = useProject();
   const [pendingDelete, setPendingDelete] = useState<Project | null>(null);
   const listed = projects.slice().sort((a, b) => {
     if (a.id === project.id) return -1;
@@ -68,6 +68,22 @@ export function ProjectLibrary({
             >
               New project
             </Button>
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                onClick={() => {
+                  createSampleProject();
+                  goHome();
+                }}
+              >
+                Add a sample project
+              </Button>
+              <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
+                A student essay on school start times with every step filled in, for trying the tutor. The draft has problems left in it on purpose.
+              </p>
+            </div>
             <ul className="grid gap-2">
               {listed.map((item) => {
                 const current = item.id === project.id;
