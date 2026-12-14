@@ -1,14 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { TopBar } from "@/components/top-bar";
 import { useProject } from "@/components/project-provider";
+import { DisclosureDialog } from "@/components/disclosure-export";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { buildDisclosure } from "@/lib/disclosure";
 import { joinedDraft } from "@/lib/project-data";
 import { plainText } from "@/lib/rich-text";
 import { decidePoint, hasSuggestions, notePoint, proposalLabel } from "@/lib/suggestions";
@@ -38,9 +38,8 @@ export function LogBook() {
   const [purpose, setPurpose] = useState("");
   const [changed, setChanged] = useState("");
   const [selfStep, setSelfStep] = useState<StepKey>("brainstorm");
-  const [copied, setCopied] = useState("");
+  const [exporting, setExporting] = useState(false);
   const visible = project.log.filter((entry) => filter === "all" || entry.step === filter);
-  const disclosure = useMemo(() => buildDisclosure(project, project.log), [project]);
 
   function patch(id: string, recipe: (entry: LogEntry) => LogEntry) {
     update((current) => ({
@@ -49,41 +48,25 @@ export function LogBook() {
     }));
   }
 
-  async function copyDisclosure() {
-    try {
-      await navigator.clipboard.writeText(disclosure);
-      setCopied("Copied.");
-    } catch {
-      setCopied("Select the preview and copy it from there.");
-    }
-  }
-
-  function downloadDisclosure() {
-    const blob = new Blob([disclosure], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "writable-ai-use-disclosure.txt";
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
   return (
     <>
       <TopBar />
-      <main id="main" className="mx-auto grid max-w-6xl gap-6 px-4 py-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(18rem,0.8fr)] sm:px-6">
+      <main id="main" className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
         <div>
           <div className="flex items-start gap-2">
             <Link href="/" aria-label="Project home" className="mt-1 grid size-10 shrink-0 place-items-center rounded-full border border-border">
               <ArrowLeft aria-hidden="true" />
             </Link>
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="kicker">Student view</p>
               <h1 className="serif mt-1 text-4xl tracking-tight">AI use log</h1>
             </div>
+            <Button type="button" className="mt-2 shrink-0" aria-haspopup="dialog" onClick={() => setExporting(true)}>
+              Export disclosure
+            </Button>
           </div>
           <p className="mt-3 max-w-xl text-sm leading-6 text-muted-foreground">
-            Successful tutor notes are saved here with the step, the time, what you asked or had on the page, and the response. After you revise, mark what you did with it. The detailed log stays on this page.
+            Successful tutor notes are saved here with the step, the time, what you asked or had on the page, and the response. After you revise, mark what you did with it. The detailed log stays on this page. Use the checkboxes on each entry to choose what the disclosure includes.
           </p>
           <label className="mt-4 block text-sm font-medium" htmlFor="log-filter">
             Show
@@ -327,32 +310,8 @@ export function LogBook() {
             </form>
           </section>
         </div>
-
-        <aside className="lg:sticky lg:top-20 lg:self-start">
-          <section className="rounded-2xl border border-border bg-card p-4" aria-labelledby="disclosure-heading">
-            <h2 id="disclosure-heading" className="serif text-2xl">
-              Disclosure preview
-            </h2>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              Choose which entries and excerpts to include, then copy the text. This is the version you can hand in. The detailed log stays here.
-            </p>
-            <pre className="mt-3 max-h-[28rem] overflow-auto whitespace-pre-wrap rounded-xl bg-background p-3 font-sans text-sm leading-6">{disclosure}</pre>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button type="button" onClick={() => void copyDisclosure()}>
-                Copy disclosure
-              </Button>
-              <Button type="button" variant="outline" onClick={downloadDisclosure}>
-                Download .txt
-              </Button>
-            </div>
-            {copied ? (
-              <p className="mt-2 text-sm" role="status">
-                {copied}
-              </p>
-            ) : null}
-          </section>
-        </aside>
       </main>
+      <DisclosureDialog open={exporting} onOpenChange={setExporting} />
     </>
   );
 }

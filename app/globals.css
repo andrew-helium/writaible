@@ -190,6 +190,12 @@
   max-height: min(56rem, calc(100vh - 2rem));
   overflow: hidden;
 }
+/* The disclosure uses the workflow dialog's frame, narrower because it holds only text. */
+.workflow-dialog.disclosure-dialog {
+  width: min(44rem, calc(100% - 2rem));
+  max-width: min(44rem, calc(100% - 2rem));
+  max-height: min(48rem, calc(100vh - 2rem));
+}
 [data-slot="dialog-portal"]:has(.workflow-dialog) [data-slot="dialog-overlay"],
 [data-slot="dialog-overlay"]:has(+ .workflow-dialog) {
   z-index: 70;

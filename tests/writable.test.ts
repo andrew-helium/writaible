@@ -13,6 +13,7 @@ import { nextReference, referenceSources, resolveReference } from "../lib/refere
 import { GENRE_GUIDES, GENRE_IDS } from "../lib/genre-guides";
 import { geminiEndpoint, geminiGenerate, geminiModel, geminiModels, geminiRequest, geminiResponseText, looksLikeGeminiKey } from "../lib/gemini";
 import { offlineTutor } from "../lib/offline-tutor";
+import { GEMINI_LIMITS, allowGemini, allowRates, visitorId } from "../lib/rate-limit";
 import { emptyProject, normalizeProject, sampleProject } from "../lib/project-data";
 import { sampleEssayProject } from "../lib/sample-essay";
 import { DEFAULT_EXPORT_OPTIONS, buildExport, exportClipboardHtml, exportFileBase, exportPage, referenceEntries, referenceHeading } from "../lib/export";
@@ -2125,5 +2126,34 @@ describe("exporting the finished piece", () => {
     const directory = zip.readUInt32LE(end + 16);
     assert.equal(zip.readUInt32LE(directory), 0x02014b50);
     assert.equal(directory + zip.readUInt32LE(end + 12), end);
+  });
+});
+
+describe("usage limits", () => {
+  it("limits Gemini questions per visitor, without counting a refused request", () => {
+    const perTenMinutes = GEMINI_LIMITS.tutor[0].limit;
+    for (let i = 0; i < perTenMinutes; i++) assert.equal(allowGemini("tutor", "visitor-a"), true);
+    assert.equal(allowGemini("tutor", "visitor-a"), false);
+    assert.equal(allowGemini("tutor", "visitor-b"), true);
+  });
+
+  it("counts nothing when any one rule is full", () => {
+    const rules = [
+      { key: "test:wide", limit: 5, windowMs: 60_000 },
+      { key: "test:narrow", limit: 1, windowMs: 60_000 },
+    ];
+    assert.equal(allowRates(rules), true);
+    assert.equal(allowRates(rules), false);
+    assert.equal(allowRates([rules[0]]), true);
+    assert.equal(allowRates([rules[0]]), true);
+    assert.equal(allowRates([rules[0]]), true);
+    assert.equal(allowRates([rules[0]]), true);
+    assert.equal(allowRates([rules[0]]), false);
+  });
+
+  it("tells visitors apart by the address the host reports", () => {
+    assert.equal(visitorId(new Request("http://x/", { headers: { "x-forwarded-for": "203.0.113.5, 10.0.0.1" } })), "203.0.113.5");
+    assert.equal(visitorId(new Request("http://x/", { headers: { "x-real-ip": "198.51.100.7" } })), "198.51.100.7");
+    assert.equal(visitorId(new Request("http://x/")), "local");
   });
 });
