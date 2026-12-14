@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { TopBar } from "@/components/top-bar";
 import { UseLog } from "@/components/use-log";
+import { WorkflowDialog } from "@/components/workflow-editor";
 import { useProject } from "@/components/project-provider";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,6 +51,7 @@ export function WritingMap() {
   const [trackedId, setTrackedId] = useState(project.id);
   const [prompt, setPrompt] = useState<"questions" | "steps" | null>(ready ? null : "questions");
   const [nudge, setNudge] = useState(false);
+  const [customizing, setCustomizing] = useState(false);
   const writingRef = useRef<HTMLTextAreaElement>(null);
   const helpRef = useRef<HTMLTextAreaElement>(null);
   const cards = workflowCards(project.workflow);
@@ -126,7 +128,12 @@ export function WritingMap() {
                 </Button>
               </div>
               <div className="mt-8">
-                <h2 className="serif text-3xl leading-tight">Where are you in the process?</h2>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="serif text-3xl leading-tight">Where are you in the process?</h2>
+                  <Button type="button" variant="outline" aria-haspopup="dialog" onClick={() => setCustomizing(true)}>
+                    Customize workflow
+                  </Button>
+                </div>
                 <p className="mt-2 text-sm leading-6 text-muted-foreground">
                   Choose any step. Each one keeps its own page.
                   {repeats.length > 1
@@ -251,6 +258,7 @@ export function WritingMap() {
           </footer>
         ) : null}
       </main>
+      <WorkflowDialog open={customizing} onOpenChange={setCustomizing} />
     </>
   );
 }
