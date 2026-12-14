@@ -1,6 +1,6 @@
 import { geminiGenerate, geminiModel, geminiRequest } from "@/lib/gemini";
 import { offlineTutor, type TutorContext, type TutorFeedback } from "@/lib/offline-tutor";
-import { allowRate } from "@/lib/rate-limit";
+import { allowGemini, allowRate, visitorId } from "@/lib/rate-limit";
 import { DEFAULT_TUTOR_ALLOWANCE, STEPS, TUTOR_FUNCTIONS, type StepKey, type TutorAllowance, type TutorFunctionId } from "@/lib/types";
 import { exactPhrase, clip } from "@/lib/text";
 import { TUTOR_SCHEMA, knownMaterials, parseModelJson, sanitizeFeedback, tutorMessages } from "@/lib/tutor-prompt";
@@ -172,16 +172,16 @@ export async function POST(request: Request) {
     rulingNote: decision.reason,
   };
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    if (!allowRate("offline", 80, 10 * 60 * 1000)) {
+  const visitor = visitorId(request);
+  const offline = (notice: string) => {
+    if (!allowRate(`offline:${visitor}`, 80, 10 * 60 * 1000)) {
       return json({ ok: false, error: "The tutor is busy. Wait a moment and try again. Your draft is unchanged.", retry: true }, 429);
     }
     const feedback = offlineTutor(answering);
     return json({
       ok: true,
       source: "offline",
-      notice: "Built-in tutor. This page stayed on this device, and the note is saved in your AI use log.",
+      notice,
       feedback: {
         ...feedback,
         ruling: decision.reason,
@@ -189,15 +189,25 @@ export async function POST(request: Request) {
         rulingFunction: decision.functionId,
       },
     });
+  };
+
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return offline("Built-in tutor. This page stayed on this device, and the note is saved in your AI use log.");
   }
 
-  if (!allowRate("gemini:local", 12, 10 * 60 * 1000) || !allowRate("gemini-all", 40, 10 * 60 * 1000)) {
-    return json({ ok: false, error: "The tutor is busy. Wait a moment and try again. Your draft is unchanged.", retry: true }, 429);
+  if (!allowGemini("tutor", visitor)) {
+    return offline(
+      "You have reached the limit for Gemini questions for now, so the built-in tutor answered. This page stayed on this device. Gemini answers again later.",
+    );
   }
 
   const result = await geminiTutor(answering, apiKey);
   if (result === "busy") {
-    return json({ ok: false, error: "Gemini is busy. Your draft is unchanged.", retry: true }, 429);
+    // Every Gemini model is at its limit (on the free plan, usually the day's allowance) or overloaded.
+    return offline(
+      "Gemini is at its limit for now, so the built-in tutor answered. This page stayed on this device. Gemini answers again later.",
+    );
   }
   if (result === "refused") {
     return json({ ok: false, error: "Gemini refused the key. Your draft is unchanged.", retry: true }, 502);

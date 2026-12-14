@@ -1,6 +1,6 @@
 import { docxToHtml, textToHtml } from "@/lib/docx";
 import { googleDocExportUrl } from "@/lib/google-doc";
-import { allowRate } from "@/lib/rate-limit";
+import { allowRate, visitorId } from "@/lib/rate-limit";
 
 const NO_STORE = { "Cache-Control": "private, no-store" };
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
   const site = request.headers.get("sec-fetch-site");
   if (site && site !== "same-origin" && site !== "none") return fail("This request was refused.", 403);
   if (Number(request.headers.get("content-length") ?? 0) > MAX_FILE_BYTES + 200_000) return fail(TOO_LARGE, 413);
-  if (!allowRate("import", 30, WINDOW)) return fail("Too many requests. Wait a moment and try again.", 429);
+  if (!allowRate(`import:${visitorId(request)}`, 30, WINDOW)) return fail("Too many requests. Wait a moment and try again.", 429);
 
   let form: FormData;
   try {

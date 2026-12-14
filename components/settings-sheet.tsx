@@ -15,6 +15,10 @@ import { WorkflowEditor } from "@/components/workflow-editor";
 import { OFFLOADING_WARNING, TUTOR_FUNCTIONS, type TutorFunctionId } from "@/lib/types";
 import { showOffloadingWarning } from "@/lib/tutor-allowance";
 
+// The key box saves into .env.local, which only works on the developer's own computer. A deployed site uses the
+// GEMINI_API_KEY set in its host's environment.
+const CAN_SAVE_KEY = process.env.NODE_ENV === "development";
+
 type GeminiStatus = {
   configured: boolean;
   model: string;
@@ -133,41 +137,54 @@ export function SettingsSheet({
               </a>
             </p>
           </fieldset>
-          <section aria-labelledby="gemini-heading" className="border-t border-border pt-6">
-            <h2 id="gemini-heading" className="serif text-2xl">
-              Gemini API key
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              {status?.configured
-                ? `A key is set for ${status.model}. Asking the tutor can send the open page to Gemini.`
-                : "No key is set, so the tutor stays on this device. A key from Google AI Studio lets the same questions go to Gemini. It is saved only in .env.local."}
-            </p>
-            <p className="mt-2 text-sm leading-6">
-              <a className="underline underline-offset-4" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
-                Get a Gemini API key
-              </a>
-            </p>
-            <label htmlFor="gemini-api-key" className="mt-4 block text-sm font-medium">
-              API key
-            </label>
-            <Input
-              id="gemini-api-key"
-              type="password"
-              autoComplete="off"
-              value={apiKey}
-              placeholder="Paste the key"
-              className="mt-2"
-              onChange={(event) => setApiKey(event.target.value)}
-            />
-            <Button type="button" className="mt-3" disabled={pending || apiKey.trim().length === 0} onClick={() => void saveKey()}>
-              {pending ? "Saving" : "Save API key"}
-            </Button>
-            {notice ? (
-              <p className="mt-3 text-sm leading-6 text-muted-foreground" role="status">
-                {notice}
+          {CAN_SAVE_KEY ? (
+            <section aria-labelledby="gemini-heading" className="border-t border-border pt-6">
+              <h2 id="gemini-heading" className="serif text-2xl">
+                Gemini API key
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                {status?.configured
+                  ? `A key is set for ${status.model}. Asking the tutor can send the open page to Gemini.`
+                  : "No key is set, so the tutor stays on this device. A key from Google AI Studio lets the same questions go to Gemini. It is saved only in .env.local."}
               </p>
-            ) : null}
-          </section>
+              <p className="mt-2 text-sm leading-6">
+                <a className="underline underline-offset-4" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+                  Get a Gemini API key
+                </a>
+              </p>
+              <label htmlFor="gemini-api-key" className="mt-4 block text-sm font-medium">
+                API key
+              </label>
+              <Input
+                id="gemini-api-key"
+                type="password"
+                autoComplete="off"
+                value={apiKey}
+                placeholder="Paste the key"
+                className="mt-2"
+                onChange={(event) => setApiKey(event.target.value)}
+              />
+              <Button type="button" className="mt-3" disabled={pending || apiKey.trim().length === 0} onClick={() => void saveKey()}>
+                {pending ? "Saving" : "Save API key"}
+              </Button>
+              {notice ? (
+                <p className="mt-3 text-sm leading-6 text-muted-foreground" role="status">
+                  {notice}
+                </p>
+              ) : null}
+            </section>
+          ) : (
+            <section aria-labelledby="gemini-heading" className="border-t border-border pt-6">
+              <h2 id="gemini-heading" className="serif text-2xl">
+                Gemini
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                {status?.configured
+                  ? `This site's tutor uses ${status.model}. Asking the tutor can send the open page to Gemini. Each visitor has a limit on Gemini questions; past it, the built-in tutor answers on this device.`
+                  : "The tutor runs on this device. Nothing you write is sent to Gemini."}
+              </p>
+            </section>
+          )}
         </div>
       </SheetContent>
     </Sheet>

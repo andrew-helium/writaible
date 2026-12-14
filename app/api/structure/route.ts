@@ -1,6 +1,6 @@
 import { docxToText } from "@/lib/docx";
 import { geminiGenerate, geminiRequest } from "@/lib/gemini";
-import { allowRate } from "@/lib/rate-limit";
+import { allowGemini, allowRate, visitorId } from "@/lib/rate-limit";
 import {
   STRUCTURE_MIN_WORDS,
   STRUCTURE_TEXT_LIMIT,
@@ -90,27 +90,35 @@ export async function POST(request: Request) {
   }
   const lengthNote = truncated ? " The piece is long, so only the first part was read." : "";
 
+  const visitor = visitorId(request);
+  const offline = (text: string, notice: string) => {
+    if (!allowRate(`structure-offline:${visitor}`, 60, WINDOW)) return fail("Too many requests. Wait a moment and try again.", 429);
+    const result = offlineStructure(text);
+    if (!result) return fail("The built-in reader could not find paragraphs to outline in that piece.", 400);
+    return json({ ok: true, source: "offline", notice: `${notice}${lengthNote}`, result });
+  };
+  const builtIn = "Built-in reader. It goes by headings and paragraph breaks and does not read for meaning. The piece stayed on this device.";
+
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     if (text === null) {
       return fail("The built-in reader cannot open PDFs. Paste the text, upload a Word file, or add a Gemini API key in Settings.", 400);
     }
-    if (!allowRate("structure-offline", 60, WINDOW)) return fail("Too many requests. Wait a moment and try again.", 429);
-    const result = offlineStructure(text);
-    if (!result) return fail("The built-in reader could not find paragraphs to outline in that piece.", 400);
-    return json({
-      ok: true,
-      source: "offline",
-      notice: `Built-in reader. It goes by headings and paragraph breaks and does not read for meaning. The piece stayed on this device.${lengthNote}`,
-      result,
-    });
+    return offline(text, builtIn);
   }
 
-  if (!allowRate("gemini:structure", 8, WINDOW) || !allowRate("gemini-all", 40, WINDOW)) {
-    return fail("Too many requests. Wait a moment and try again.", 429);
+  if (!allowGemini("structure", visitor)) {
+    if (text === null) {
+      return fail("You have reached the limit for Gemini outlines for now. Paste the text or upload a Word file, and the built-in reader will outline it.", 429);
+    }
+    return offline(text, `You have reached the limit for Gemini outlines for now, so the built-in reader outlined it. ${builtIn}`);
   }
   const result = await geminiStructure(text, pdf, apiKey);
-  if (result === "busy") return fail("Gemini is busy. Try again in a moment.", 429);
+  if (result === "busy") {
+    // Every Gemini model is at its limit (on the free plan, usually the day's allowance) or overloaded.
+    if (text === null) return fail("Gemini is at its limit for now. Paste the text or upload a Word file, and the built-in reader will outline it.", 429);
+    return offline(text, `Gemini is at its limit for now, so the built-in reader outlined it. ${builtIn}`);
+  }
   if (result === "refused") return fail("Gemini refused the key. Check it in Settings.", 502);
   if (result === "failed") return fail("Gemini didn’t return an outline. Try again.", 502);
   return json({
